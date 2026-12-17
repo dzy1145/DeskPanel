@@ -44,7 +44,7 @@ internal sealed class MetricsEngine : IDisposable
     private int _tick;
     private double _lastGpu;
     private double? _gpuTemp, _gpuPower, _fan;
-    private DateTime _lastSuspended = DateTime.MinValue;
+    private bool _wasSuspended;
 
     public event Action<Sample> Sampled;
 
@@ -103,13 +103,24 @@ internal sealed class MetricsEngine : IDisposable
         if (_disposed) return;
         try
         {
-            // 被全屏窗口盖住时降到 5 秒一轮：UI 那边也是 5 秒兜底刷一次，两边对得上。
-            // PDH 速率计数器靠相邻两次采集算差分，降频后恢复的第一轮会读到 0，下一轮即正常。
+            // 被全屏窗口盖住 / 面板隐藏时彻底不采集；连 5 秒兜底也去掉。
+            // 恢复后先用一轮只收集不计数的预热，避免把跨暂停区间的 PDH 差分显示出来。
             if (Suspended?.Invoke() == true)
             {
-                DateTime now = DateTime.UtcNow;
-                if ((now - _lastSuspended).TotalSeconds < 5.0) return;
-                _lastSuspended = now;
+                _wasSuspended = true;
+                return;
+            }
+            if (_wasSuspended)
+            {
+                try
+                {
+                    Native.PdhCollectQueryData(_cpuQuery);
+                    Native.PdhCollectQueryData(_gpuQuery);
+                }
+                catch { }
+                _wasSuspended = false;
+                _tick = 0; // 下一次正式采样同时读 GPU
+                return;
             }
             // GPU 的 PDH 数组枚举比 CPU 贵，2 秒取一次，中间沿用上次值
             if ((_tick++ & 1) == 0)

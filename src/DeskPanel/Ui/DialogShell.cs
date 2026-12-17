@@ -32,9 +32,9 @@ internal class DialogShell : Window
             Background = Theme.DialogBg,
             BorderBrush = Theme.HairStrong,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
             ClipToBounds = true,
         };
+        card.WithRadius(CornerRole.Dialog);
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
@@ -47,8 +47,8 @@ internal class DialogShell : Window
         var label = new TextBlock
         {
             Text = title,
-            FontFamily = Theme.Ui,
-            FontSize = 13,
+            FontFamily = Theme.Display,
+            FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.Text,
             VerticalAlignment = VerticalAlignment.Center,
@@ -61,7 +61,6 @@ internal class DialogShell : Window
             Width = 28,
             Height = 28,
             Margin = new Thickness(0, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
             Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
@@ -75,8 +74,11 @@ internal class DialogShell : Window
                 VerticalAlignment = VerticalAlignment.Center,
             },
         };
+        close.WithRadius(CornerRole.IconButton);
         close.MouseEnter += (_, _) => close.Background = Theme.Hover;
         close.MouseLeave += (_, _) => close.Background = Brushes.Transparent;
+        // 拦下按下事件，避免冒泡到标题栏触发 DragMove() 抢走鼠标、让随后的抬起事件丢失。
+        close.MouseLeftButtonDown += (_, e) => e.Handled = true;
         close.MouseLeftButtonUp += (_, e) => { e.Handled = true; Close(); };
         Grid.SetColumn(close, 1);
         bar.Children.Add(close);
@@ -97,7 +99,10 @@ internal class DialogShell : Window
         Grid.SetRow(hair, 0);
         root.Children.Add(hair);
 
-        card.Child = root;
+        var layers = new Grid();
+        layers.Children.Add(new PaperTexture { Margin = new Thickness(1) });
+        layers.Children.Add(root);
+        card.Child = layers;
         Content = card;
 
         PreviewKeyDown += (_, e) =>

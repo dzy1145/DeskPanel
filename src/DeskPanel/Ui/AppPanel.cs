@@ -42,24 +42,24 @@ internal sealed class AppPanel : StackPanel
         Orientation = Orientation.Vertical;
 
         // ---- 头部 ----
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
 
         _editText = new TextBlock
         {
             Text = "编辑",
             FontFamily = Theme.Ui,
-            FontSize = 10,
+            FontSize = 10.5,
             Foreground = Theme.Faint,
         };
         var editBtn = new Border
         {
-            CornerRadius = new CornerRadius(6),
             Padding = new Thickness(7, 2, 7, 2),
             Background = Brushes.Transparent,
             Child = _editText,
             Cursor = Cursors.Hand,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        editBtn.WithRadius(CornerRole.Ghost);
         editBtn.MouseEnter += (_, _) => editBtn.Background = Theme.Hover;
         editBtn.MouseLeave += (_, _) => editBtn.Background = Brushes.Transparent;
         editBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; ToggleEdit(); };
@@ -69,15 +69,15 @@ internal sealed class AppPanel : StackPanel
         var title = new TextBlock
         {
             Text = "常用",
-            FontFamily = Theme.Ui,
-            FontSize = 10,
-            Foreground = Theme.Faint,
+            FontFamily = Theme.Display,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Theme.Dim,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
         _undoBtn = new Border
         {
-            CornerRadius = new CornerRadius(6),
             Padding = new Thickness(7, 2, 7, 2),
             Margin = new Thickness(6, 0, 0, 0),
             Background = Theme.Hover,
@@ -87,10 +87,11 @@ internal sealed class AppPanel : StackPanel
             {
                 Text = "撤销移除",
                 FontFamily = Theme.Ui,
-                FontSize = 10,
-                Foreground = Theme.Accent,
+                FontSize = 10.5,
+                Foreground = Theme.AccentInk,
             },
         };
+        _undoBtn.WithRadius(CornerRole.Ghost);
         _undoBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; Undo(); };
 
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -123,7 +124,8 @@ internal sealed class AppPanel : StackPanel
             Content = _board,
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxHeight = Rows() * CellH() + 6,
+            // 视口刚好收在最后一行磁贴底边（CellGap=4）；以前 +6 会把下一行图标顶部露成一条毛边。
+            MaxHeight = Rows() * CellH() - 4,
         };
         Children.Add(_scroll);
 
@@ -156,7 +158,8 @@ internal sealed class AppPanel : StackPanel
         // 设置里改了列数 / 可见行数也要跟着变，所以每次重建都重设一遍
         _board.Columns = Math.Max(1, _cfg.Launcher.Columns);
         _board.CellHeight = CellH();
-        _scroll.MaxHeight = Rows() * CellH() + 6;
+        _scroll.MaxHeight = Rows() * CellH() - 4;
+        _board.Reset();
         _board.Children.Clear();
         _board.InvalidateMeasure();
         _scroll.ScrollToTop();
@@ -185,8 +188,8 @@ internal sealed class AppPanel : StackPanel
                 {
                     Text = "点右上角「编辑」\n或把程序拖进来",
                     FontFamily = Theme.Ui,
-                    FontSize = 10.5,
-                    LineHeight = 16,
+                    FontSize = 11,
+                    LineHeight = 17,
                     Foreground = Theme.Faint,
                     TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -206,21 +209,21 @@ internal sealed class AppPanel : StackPanel
         var add = new Border
         {
             Height = CellH() - 4,
-            CornerRadius = new CornerRadius(12),
-            BorderBrush = Theme.Frozen(0x33, 0xFF, 0xFF, 0xFF),
+            BorderBrush = Theme.DropBorder,
             BorderThickness = new Thickness(1),
             Background = Brushes.Transparent,
             Child = new TextBlock
             {
                 Text = "+",
                 FontFamily = Theme.Ui,
-                FontSize = 20,
+                FontSize = 22,
                 Foreground = Theme.Faint,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
             Cursor = Cursors.Hand,
         };
+        add.WithRadius(CornerRole.Tile);
         add.MouseEnter += (_, _) => add.Background = Theme.Hover;
         add.MouseLeave += (_, _) => add.Background = Brushes.Transparent;
         add.MouseLeftButtonUp += (_, e) => { e.Handled = true; ShowAddMenu(add); };
@@ -241,7 +244,7 @@ internal sealed class AppPanel : StackPanel
     /// <summary>开一个普通小窗专门接拖放（面板自己是桌面层窗口，shell 不一定投递）。</summary>
     private void OpenDropPad()
     {
-        new DropPadWindow(paths => AcceptFiles(paths, new Point(0, 0))).Show();
+        new DropPadWindow(paths => AcceptFiles(paths, new Point(0, 0), append: true)).Show();
         _notify?.Invoke("把东西拖到小窗里");
     }
 
@@ -256,7 +259,7 @@ internal sealed class AppPanel : StackPanel
         Rebuild();
     }
 
-    public bool AcceptFiles(string[] paths, Point screenPoint)
+    public bool AcceptFiles(string[] paths, Point screenPoint, bool append = false)
     {
         if (paths == null || paths.Length == 0) return false;
 
@@ -264,7 +267,9 @@ internal sealed class AppPanel : StackPanel
         try { local = _board.PointFromScreen(screenPoint); }
         catch { local = new Point(0, 0); }
 
-        int index = Math.Min(_board.IndexAt(local), _cfg.Launcher.Apps.Count);
+        int index = append
+            ? _cfg.Launcher.Apps.Count
+            : Math.Min(_board.IndexAt(local), _cfg.Launcher.Apps.Count);
         int made = 0;
 
         foreach (var path in paths)
@@ -289,9 +294,10 @@ internal sealed class AppPanel : StackPanel
         }
 
         Log.Write($"drop: 已添加 {made} 项");
-        _cfg.Save();
+        bool saved = _cfg.Save();
         Rebuild();
-        _notify?.Invoke(_editing ? $"已添加 {made} 项" : $"已添加 {made} 项（拖到编辑态可排序）");
+        string added = _editing ? $"已添加 {made} 项" : $"已添加 {made} 项（拖到编辑态可排序）";
+        _notify?.Invoke(saved ? added : "已添加，但配置保存失败：" + _cfg.LastSaveError);
         return true;
     }
 
@@ -383,7 +389,7 @@ internal sealed class AppPanel : StackPanel
             BlurRadius = 16,
             ShadowDepth = 0,
             Opacity = 0.55,
-            Color = Colors.Black,
+            Color = Theme.ShadowColor,
         };
         tile.Opacity = 0.94;
         Panel.SetZIndex(tile, 100);
@@ -459,7 +465,7 @@ internal sealed class AppPanel : StackPanel
         _dragTranslate = null;
         if (_board.IsMouseCaptured) _board.ReleaseMouseCapture();
 
-        _cfg.Save();
+        if (!_cfg.Save()) _notify?.Invoke("排序保存失败：" + _cfg.LastSaveError);
     }
 
     // ------------------------------------------------------------ 编辑态
@@ -468,7 +474,7 @@ internal sealed class AppPanel : StackPanel
     {
         _editing = !_editing;
         _editText.Text = _editing ? "完成" : "编辑";
-        _editText.Foreground = _editing ? Theme.Accent : Theme.Faint;
+        _editText.Foreground = _editing ? Theme.AccentInk : Theme.Faint;
         Rebuild();
         _notify?.Invoke(_editing ? "拖动可排序，× 可移除" : "");
     }
@@ -528,8 +534,9 @@ internal sealed class AppPanel : StackPanel
         item.Target = dlg.Result.Target;
         item.Args = dlg.Result.Args;
         item.Icon = dlg.Result.Icon;
-        _cfg.Save();
+        bool saved = _cfg.Save();
         Rebuild();
+        if (!saved) _notify?.Invoke("修改未写入配置：" + _cfg.LastSaveError);
     }
 
     private void Remove(AppItem item)
@@ -541,13 +548,13 @@ internal sealed class AppPanel : StackPanel
         _undoItem = item;
         _undoIndex = index;
         list.RemoveAt(index);
-        _cfg.Save();
+        bool saved = _cfg.Save();
         Rebuild();
 
         _undoBtn.Visibility = Visibility.Visible;
         _undoTimer.Stop();
         _undoTimer.Start();
-        _notify?.Invoke("已移除 " + item.Name);
+        _notify?.Invoke(saved ? "已移除 " + item.Name : "已移除，但保存失败：" + _cfg.LastSaveError);
     }
 
     private void Undo()
@@ -562,9 +569,9 @@ internal sealed class AppPanel : StackPanel
         _undoBtn.Visibility = Visibility.Collapsed;
         _undoTimer.Stop();
 
-        _cfg.Save();
+        bool saved = _cfg.Save();
         Rebuild();
-        _notify?.Invoke("已恢复");
+        _notify?.Invoke(saved ? "已恢复" : "已恢复，但保存失败：" + _cfg.LastSaveError);
     }
 
     private void PickFromStartMenu()
@@ -615,8 +622,8 @@ internal sealed class AppPanel : StackPanel
         item.Name = item.Name.Length > 8 ? item.Name[..8] : item.Name;
 
         _cfg.Launcher.Apps.Add(item);
-        _cfg.Save();
+        bool saved = _cfg.Save();
         Rebuild();
-        _notify?.Invoke("已添加 " + item.Name);
+        _notify?.Invoke(saved ? "已添加 " + item.Name : "已添加，但保存失败：" + _cfg.LastSaveError);
     }
 }

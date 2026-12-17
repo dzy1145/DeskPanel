@@ -23,9 +23,7 @@ internal sealed class Bar : FrameworkElement
     private bool _running;
     private bool _initialized;
     private double _lastTime;
-
-    private const double Omega = 17.0;
-    private const double Zeta = 0.58;
+    private bool _pausedByVisibility;
 
     public void SetTarget(double pct)
     {
@@ -48,7 +46,7 @@ internal sealed class Bar : FrameworkElement
 
         _target = next;
 
-        if (!_running)
+        if (!_running && !_pausedByVisibility)
         {
             _running = true;
             _lastTime = 0;
@@ -63,7 +61,9 @@ internal sealed class Bar : FrameworkElement
         _lastTime = now;
         dt = Math.Clamp(dt, 0.001, 0.05);
 
-        double accel = Omega * Omega * (_target - _value) - 2 * Zeta * Omega * _velocity;
+        double omega = Theme.BarOmega;
+        double zeta = Theme.BarZeta;
+        double accel = omega * omega * (_target - _value) - 2 * zeta * omega * _velocity;
         _velocity += accel * dt;
         _value += _velocity * dt;
 
@@ -82,7 +82,27 @@ internal sealed class Bar : FrameworkElement
     {
         if (!_running) return;
         _running = false;
+        _pausedByVisibility = false;
         CompositionTarget.Rendering -= OnFrame;
+    }
+
+    /// <summary>窗口被完全遮挡 / 隐藏时冻结弹簧，不再订阅 WPF 的逐帧回调。</summary>
+    public void Suspend()
+    {
+        if (!_running) return;
+        _running = false;
+        _pausedByVisibility = true;
+        CompositionTarget.Rendering -= OnFrame;
+    }
+
+    /// <summary>重新可见后从原来的位置和速度继续收敛。</summary>
+    public void Resume()
+    {
+        if (!_pausedByVisibility) return;
+        _pausedByVisibility = false;
+        _running = true;
+        _lastTime = 0;
+        CompositionTarget.Rendering += OnFrame;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -110,7 +130,7 @@ internal sealed class MetricRow : Grid
 
     public MetricRow(string name, Brush accent, Brush valueBrush = null)
     {
-        Margin = new Thickness(0, 0, 0, 15);
+        Margin = new Thickness(0, 0, 0, 16);
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -122,7 +142,7 @@ internal sealed class MetricRow : Grid
         {
             Text = name,
             FontFamily = Theme.Ui,
-            FontSize = 11,
+            FontSize = 11.5,
             Foreground = Theme.Dim,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 0, 3),
@@ -132,12 +152,12 @@ internal sealed class MetricRow : Grid
         {
             Text = "--",
             FontFamily = Theme.Num,
-            FontSize = 22,
-            FontWeight = FontWeights.SemiBold,
+            FontSize = 23,
             Foreground = valueBrush ?? Theme.Text,
             HorizontalAlignment = HorizontalAlignment.Right,
             TextAlignment = TextAlignment.Right,
         };
+        _value.AsMetricValue();
 
         // 温度/功耗这类附加读数贴在标签右边，不单独占一行
         _meta = new TextBlock
@@ -168,7 +188,7 @@ internal sealed class MetricRow : Grid
         {
             Height = 2,
             Accent = accent ?? Theme.Text,
-            Margin = new Thickness(0, 7, 0, 0),
+            Margin = new Thickness(0, 8, 0, 0),
             VerticalAlignment = VerticalAlignment.Top,
         };
 
@@ -199,6 +219,10 @@ internal sealed class MetricRow : Grid
         _bar.SetTarget(pct);
         if (color != null) _value.Foreground = color;
     }
+
+    public void SuspendMotion() => _bar.Suspend();
+
+    public void ResumeMotion() => _bar.Resume();
 }
 
 internal sealed class ServiceRow : Grid
@@ -207,14 +231,16 @@ internal sealed class ServiceRow : Grid
     private readonly Border _stop;
     private bool _confirming;
     private readonly DispatcherTimer _confirmTimer;
+    private readonly bool _confirmStop;
 
     public event Action StartClicked;
     public event Action StopClicked;
     public event Action ExtraClicked;
 
-    public ServiceRow(string name, bool hasExtra)
+    public ServiceRow(string name, bool hasExtra, bool confirmStop = true)
     {
-        Height = 32;
+        _confirmStop = confirmStop;
+        Height = 34;
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
@@ -228,7 +254,7 @@ internal sealed class ServiceRow : Grid
         {
             Text = name,
             FontFamily = Theme.Ui,
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = Theme.Text,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -263,6 +289,11 @@ internal sealed class ServiceRow : Grid
 
     private void OnStop()
     {
+        if (!_confirmStop)
+        {
+            StopClicked?.Invoke();
+            return;
+        }
         if (!_confirming)
         {
             _confirming = true;
@@ -304,12 +335,12 @@ internal sealed class ServiceRow : Grid
         {
             Width = 20,
             Height = 20,
-            CornerRadius = new CornerRadius(6),
             Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
             Child = text,
             Cursor = Cursors.Hand,
         };
+        host.WithRadius(CornerRole.IconButton);
         host.MouseEnter += (_, _) => host.Background = Theme.Hover;
         host.MouseLeave += (_, _) => host.Background = Brushes.Transparent;
         host.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
@@ -319,15 +350,18 @@ internal sealed class ServiceRow : Grid
 
 internal sealed class StartupRow : Grid
 {
+    /// <summary>启动项行高；滚动视口也按它算（旧代码散落多处 28）。</summary>
+    public const double RowHeight = 30.0;
+
     private readonly Border _track;
     private readonly Border _thumb;
     private readonly TextBlock _label;
     public bool Enabled { get; private set; }
     public event Action<bool> Toggled;
 
-    public StartupRow(string name, string source, bool enabled)
+    public StartupRow(string name, string source, bool enabled, string note)
     {
-        Height = 28;
+        Height = RowHeight;
         Enabled = enabled;
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
@@ -337,19 +371,31 @@ internal sealed class StartupRow : Grid
         {
             Text = name,
             FontFamily = Theme.Ui,
-            FontSize = 12,
+            FontSize = 12.5,
             Foreground = Theme.Text,
             Opacity = enabled ? 1 : 0.45,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        _label.ToolTip = new ToolTip
+        {
+            Content = new TextBlock
+            {
+                Text = name + "\n" + note,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 280,
+                LineHeight = 19
+            }
+        };
+        ToolTipService.SetInitialShowDelay(_label, 350);
+        ToolTipService.SetShowDuration(_label, 20000);
         Children.Add(_label);
 
         var tag = new TextBlock
         {
             Text = source,
             FontFamily = Theme.Mono,
-            FontSize = 9,
+            FontSize = 9.5,
             Foreground = Theme.Faint,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -363,7 +409,7 @@ internal sealed class StartupRow : Grid
             Width = 30,
             Height = 17,
             CornerRadius = new CornerRadius(9),
-            Background = enabled ? Theme.Accent : Theme.Frozen(0x1A, 0xFF, 0xFF, 0xFF),
+            Background = enabled ? Theme.Accent : Theme.Track,
             BorderBrush = enabled ? Brushes.Transparent : Theme.HairStrong,
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
@@ -376,7 +422,7 @@ internal sealed class StartupRow : Grid
             Width = 13,
             Height = 13,
             CornerRadius = new CornerRadius(7),
-            Background = enabled ? Theme.Frozen(0xFF, 0x0A, 0x0A, 0x0C) : Theme.Dim,
+            Background = enabled ? Theme.OnAccent : Theme.Dim,
             HorizontalAlignment = enabled ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 0, 2, 0),
@@ -396,9 +442,9 @@ internal sealed class StartupRow : Grid
     private void Flip()
     {
         Enabled = !Enabled;
-        _track.Background = Enabled ? Theme.Accent : Theme.Frozen(0x1A, 0xFF, 0xFF, 0xFF);
+        _track.Background = Enabled ? Theme.Accent : Theme.Track;
         _track.BorderBrush = Enabled ? Brushes.Transparent : Theme.HairStrong;
-        _thumb.Background = Enabled ? Theme.Frozen(0xFF, 0x0A, 0x0A, 0x0C) : Theme.Dim;
+        _thumb.Background = Enabled ? Theme.OnAccent : Theme.Dim;
         _thumb.HorizontalAlignment = Enabled ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         _label.Opacity = Enabled ? 1 : 0.45;
         Toggled?.Invoke(Enabled);
@@ -409,17 +455,18 @@ internal sealed class Pill : Border
 {
     public Pill(string text, Brush accent, Action onClick)
     {
-        CornerRadius = new CornerRadius(999);
+        // 墨夜仍是原来的小药丸；Claude 改成克制的圆角矩形。
+        this.WithRadius(CornerRole.Pill);
         BorderBrush = Theme.HairStrong;
         BorderThickness = new Thickness(1);
         Background = Brushes.Transparent;
-        Padding = new Thickness(11, 4, 11, 4);
+        Padding = new Thickness(10, 3.5, 10, 3.5);
         Cursor = Cursors.Hand;
         Child = new TextBlock
         {
             Text = text,
             FontFamily = Theme.Ui,
-            FontSize = 11,
+            FontSize = 10.5,
             Foreground = accent,
         };
         MouseEnter += (_, _) => Background = Theme.Hover;
@@ -433,9 +480,10 @@ internal static class Parts
     public static TextBlock Section(string text) => new()
     {
         Text = text,
-        FontFamily = Theme.Ui,
-        FontSize = 10,
-        Foreground = Theme.Faint,
+        FontFamily = Theme.Display,
+        FontSize = 12.5,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = Theme.Dim,
         Margin = new Thickness(0, 0, 0, 10),
     };
 
@@ -443,7 +491,7 @@ internal static class Parts
     {
         Height = 1,
         Background = Theme.Hair,
-        Margin = new Thickness(0, 16, 0, 16),
+        Margin = new Thickness(0, 17, 0, 17),
     };
 }
 /// <summary>一行小字读数：左边标签、右边数值，没有进度条（温度这类不适合画比例）。</summary>

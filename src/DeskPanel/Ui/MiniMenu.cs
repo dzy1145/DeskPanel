@@ -16,13 +16,13 @@ internal sealed class MiniMenu
     {
         var border = new Border
         {
-            Background = Theme.Frozen(0xF7, 0x16, 0x17, 0x1C),
-            BorderBrush = Theme.Frozen(0x2E, 0xFF, 0xFF, 0xFF),
+            Background = Theme.MenuBg,
+            BorderBrush = Theme.MenuBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(4),
             Child = _rows,
         };
+        border.WithRadius(CornerRole.Menu);
 
         _popup = new Popup
         {
@@ -47,12 +47,12 @@ internal sealed class MiniMenu
 
         var row = new Border
         {
-            CornerRadius = new CornerRadius(5),
             Padding = new Thickness(10, 6, 22, 6),
             Background = Brushes.Transparent,
             Child = label,
             Cursor = Cursors.Hand,
         };
+        row.WithRadius(CornerRole.MenuItem);
 
         row.MouseEnter += (_, _) => row.Background = Theme.Hover;
         row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;

@@ -27,6 +27,7 @@ internal sealed class FileDropTarget : IDropTarget
     public void DragEnter([MarshalAs(UnmanagedType.Interface)] object data, uint keyState, Native.POINT pt, ref uint effect)
     {
         bool ok = HasFiles(data);
+        SetHover(ok);
         effect = ok ? DROPEFFECT_COPY : DROPEFFECT_NONE;
         _onHover?.Invoke(ok);
         Log.Write($"drop: IDropTarget.DragEnter files={ok}");

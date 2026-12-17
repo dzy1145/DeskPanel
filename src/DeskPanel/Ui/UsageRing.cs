@@ -65,7 +65,7 @@ internal sealed class UsageRing : FrameworkElement
         if (!_hasData || !_ok) return Theme.Faint;
         if (_percent > 85) return Theme.Danger;
         if (_percent >= 60) return Theme.Warn;
-        return Theme.Accent;
+        return Theme.AccentInk;
     }
 
     /// <summary>窗口已走过的时间占比（0–1）。</summary>
@@ -121,7 +121,7 @@ internal sealed class UsageRing : FrameworkElement
             _hasData ? _percent.ToString() : "--",
             System.Globalization.CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight,
-            new Typeface(Theme.Num, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+            new Typeface(Theme.Num, FontStyles.Normal, Theme.ValueWeight, FontStretches.Normal),
             Math.Max(11, innerR * 0.62),
             ColorFor(),
             dpi.PixelsPerDip);

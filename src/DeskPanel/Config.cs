@@ -50,7 +50,26 @@ public sealed class UsageCfg
     /// <summary>是否显示额度区。</summary>
     public bool Enabled { get; set; } = false;
 
-    /// <summary>显示哪种：go = OpenCode Go 三环；deepseek = DeepSeek 官方余额。</summary>
+    internal static readonly (string Id, string Name)[] Sources =
+        { ("go", "OpenCode Go"), ("deepseek", "DeepSeek"), ("qianfan", "千帆"), ("codex", "Codex") };
+    public HashSet<string> HiddenSources { get; set; } = new();
+    internal bool Visible(string id) => HiddenSources?.Contains(id) != true;
+    internal bool Active(string id) => Enabled && Visible(id);
+    internal bool HasSources => Enabled && Sources.Any(x => Visible(x.Id));
+
+    internal string Resolve(string current, bool advance = false)
+    {
+        int start = Array.FindIndex(Sources, x => x.Id == current?.Trim().ToLowerInvariant());
+        if (start < 0) start = 0;
+        else if (advance) start++;
+        for (int i = 0; i < Sources.Length; i++)
+        {
+            var id = Sources[(start + i) % Sources.Length].Id;
+            if (Visible(id)) return id;
+        }
+        return "";
+    }
+
     public string Mode { get; set; } = "go";
 
     /// <summary>OpenCode Go 的 API key（也可用环境变量 OPENCODE_GO_API_KEY）。</summary>
@@ -80,7 +99,7 @@ public sealed class Config
     public int Width { get; set; } = 300;
     public int RefreshMs { get; set; } = 1000;
 
-    /// <summary>ink = 深色半透明；solid = 纯色不透明。</summary>
+    /// <summary>皮肤 id：ink = 墨夜深色半透明；solid = 纯黑不透明；claude = 暖纸衬线。</summary>
     public string Theme { get; set; } = "ink";
 
     public bool Acrylic { get; set; } = false;
@@ -106,6 +125,9 @@ public sealed class Config
     public UpdateCfg Update { get; set; } = new();
 
     [JsonIgnore] public bool Migrated { get; private set; }
+
+    /// <summary>最近一次 Save 失败的原因；成功为空串。</summary>
+    [JsonIgnore] public string LastSaveError { get; private set; } = "";
 
     [JsonIgnore]
     public static string Dir => Path.Combine(
@@ -207,21 +229,82 @@ public sealed class Config
         if (Width < 220 || Width > 600) { Width = 300; dirty = true; }
         if (RefreshMs < 500) { RefreshMs = 1000; dirty = true; }
         if (ClockSeconds < 0 || ClockSeconds > 59) { ClockSeconds = 0; dirty = true; }
+        if (!Ui.Theme.IsSupported(Theme))
+        {
+            Theme = Ui.Theme.Ink;
+            dirty = true;
+        }
+        else
+        {
+            string normalized = Ui.Theme.Normalize(Theme);
+            if (!string.Equals(normalized, Theme, StringComparison.Ordinal))
+            {
+                Theme = normalized;
+                dirty = true;
+            }
+        }
 
         Launcher ??= new LauncherCfg();
-        Launcher.Apps ??= new();
+        if (Launcher.Apps == null)
+        {
+            Launcher.Apps = new();
+            dirty = true;
+        }
+        int removedApps = Launcher.Apps.RemoveAll(a => a == null);
+        if (removedApps > 0) dirty = true;
+        foreach (var app in Launcher.Apps)
+        {
+            app.Name ??= "";
+            app.Target ??= "";
+            app.Args ??= "";
+            app.Icon ??= "";
+        }
         Services ??= new();
         Usage ??= new UsageCfg();
+        Usage.HiddenSources ??= new();
         Update ??= new UpdateCfg();
 
         if (Launcher.Columns < 1 || Launcher.Columns > 8) { Launcher.Columns = 3; dirty = true; }
         if (Launcher.MaxRows < 1 || Launcher.MaxRows > 8) { Launcher.MaxRows = 3; dirty = true; }
         if (Update.CheckHours < 1 || Update.CheckHours > 168) { Update.CheckHours = 6; dirty = true; }
 
-        Services.RemoveAll(s => s == null || string.IsNullOrWhiteSpace(s.Name));
+        int removedServices = Services.RemoveAll(s => s == null || string.IsNullOrWhiteSpace(s.Name));
+        if (removedServices > 0) dirty = true;
         foreach (var s in Services) s.ProcessNames ??= new();
 
-        Drives ??= new();
+        if (Drives == null)
+        {
+            Drives = new();
+            dirty = true;
+        }
+        var cleanDrives = new List<string>();
+        foreach (var raw in Drives)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                dirty = true;
+                continue;
+            }
+            string name = raw.Trim().TrimEnd('\\').ToUpperInvariant();
+            bool valid = name.Length == 2 && name[0] >= 'A' && name[0] <= 'Z' && name[1] == ':';
+            if (!valid)
+            {
+                dirty = true;
+                continue;
+            }
+            if (cleanDrives.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                dirty = true;
+                continue;
+            }
+            cleanDrives.Add(name);
+        }
+        // 这里用区分大小写的比较：`c:` → `C:` 也要标脏写回，不能因为功能上等价就留下非规范值。
+        if (!cleanDrives.SequenceEqual(Drives))
+        {
+            Drives = cleanDrives;
+            dirty = true;
+        }
         if (Drives.Count == 0)
         {
             Drives = DetectDrives();
@@ -267,8 +350,9 @@ public sealed class Config
         return result;
     }
 
-    public void Save()
+    public bool Save()
     {
+        LastSaveError = "";
         try
         {
             Directory.CreateDirectory(Dir);
@@ -276,8 +360,14 @@ public sealed class Config
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
             if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
             else File.Move(tmp, FilePath);
+            return true;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LastSaveError = ex.Message;
+            Log.Write("config: 保存失败 :: " + ex.Message);
+            return false;
+        }
     }
 
     private static Config Defaults()

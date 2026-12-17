@@ -45,7 +45,8 @@ internal sealed class DropPadWindow : Window
         var title = new TextBlock
         {
             Text = "拖到这里",
-            FontSize = 13,
+            FontFamily = Theme.Display,
+            FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.Text,
             VerticalAlignment = VerticalAlignment.Center,
@@ -72,7 +73,10 @@ internal sealed class DropPadWindow : Window
         Grid.SetRow(_hint, 1);
         root.Children.Add(_hint);
 
-        Content = root;
+        var surface = new Grid();
+        surface.Children.Add(new PaperTexture());
+        surface.Children.Add(root);
+        Content = surface;
 
         // 圆角（DWM），不做透明
         SourceInitialized += (_, _) =>

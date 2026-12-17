@@ -17,16 +17,17 @@ internal static class Widgets
         var panel = new StackPanel();
         foreach (var child in children) panel.Children.Add(child);
 
-        return new Border
+        var card = new Border
         {
-            Background = Theme.Frozen(0x08, 0xFF, 0xFF, 0xFF),
+            Background = Theme.CardBg,
             BorderBrush = Theme.Hair,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
             Padding = new Thickness(16, 14, 16, 14),
             Margin = new Thickness(0, 0, 0, 12),
             Child = panel,
         };
+        card.WithRadius(CornerRole.Card);
+        return card;
     }
 
     /// <summary>一行设置项：左边标题 + 说明，右边控件。</summary>
@@ -125,9 +126,9 @@ internal static class Widgets
 
         private void Apply(bool animate)
         {
-            var track = _on ? Theme.Frozen(0x33, 0x7A, 0xF0, 0xD8) : Theme.Track;
-            var knob = _on ? Theme.Accent : Theme.Frozen(0xFF, 0x6E, 0x6E, 0x76);
-            BorderBrush = _on ? Theme.Frozen(0x55, 0x7A, 0xF0, 0xD8) : Theme.HairStrong;
+            var track = _on ? Theme.SwitchOnBg : Theme.Track;
+            var knob = _on ? Theme.SwitchKnobOn : Theme.SwitchKnobOff;
+            BorderBrush = _on ? Theme.SwitchOnBorder : Theme.HairStrong;
             Background = track;
             _knob.Background = knob;
 
@@ -159,12 +160,12 @@ internal static class Widgets
         public Segmented(string value, params (string key, string text)[] options)
         {
             _value = value;
-            Background = Theme.Frozen(0x0A, 0xFF, 0xFF, 0xFF);
+            Background = Theme.ControlBg;
             BorderBrush = Theme.HairStrong;
             BorderThickness = new Thickness(1);
-            CornerRadius = new CornerRadius(9);
             Padding = new Thickness(3);
             Child = _items;
+            this.WithRadius(CornerRole.Segment);
 
             foreach (var (key, text) in options)
             {
@@ -179,12 +180,12 @@ internal static class Widgets
                 };
                 var host = new Border
                 {
-                    CornerRadius = new CornerRadius(7),
                     Padding = new Thickness(12, 5, 12, 5),
                     Background = Brushes.Transparent,
                     Cursor = Cursors.Hand,
                     Child = label,
                 };
+                host.WithRadius(CornerRole.SegmentItem);
                 string captured = key;
                 host.MouseLeftButtonUp += (_, e) =>
                 {
@@ -204,7 +205,7 @@ internal static class Widgets
             foreach (var (key, host, label) in _buttons)
             {
                 bool on = string.Equals(key, _value, StringComparison.OrdinalIgnoreCase);
-                host.Background = on ? Theme.Frozen(0x1F, 0xFF, 0xFF, 0xFF) : Brushes.Transparent;
+                host.Background = on ? Theme.ControlActive : Brushes.Transparent;
                 label.Foreground = on ? Theme.Text : Theme.Dim;
                 label.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
             }
@@ -263,7 +264,7 @@ internal static class Widgets
             if (next == _current) return;
             _current = next;
             _value.Text = _current + _suffix;
-            var anim = new DoubleAnimation(1.12, 1, TimeSpan.FromMilliseconds(160))
+            var anim = new DoubleAnimation(1.12, 1, Theme.Ms(160))
             {
                 EasingFunction = Theme.Ease,
             };
@@ -283,8 +284,7 @@ internal static class Widgets
             {
                 Width = 26,
                 Height = 26,
-                CornerRadius = new CornerRadius(7),
-                Background = Theme.Frozen(0x10, 0xFF, 0xFF, 0xFF),
+                Background = Theme.ControlBg,
                 Cursor = Cursors.Hand,
                 Child = new TextBlock
                 {
@@ -296,8 +296,9 @@ internal static class Widgets
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             };
+            host.WithRadius(CornerRole.MiniButton);
             host.MouseEnter += (_, _) => host.Background = Theme.Hover;
-            host.MouseLeave += (_, _) => host.Background = Theme.Frozen(0x10, 0xFF, 0xFF, 0xFF);
+            host.MouseLeave += (_, _) => host.Background = Theme.ControlBg;
             host.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
             return host;
         }
@@ -331,11 +332,11 @@ internal static class Widgets
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            CornerRadius = new CornerRadius(8);
             Padding = new Thickness(11, 5, 11, 5);
             Margin = new Thickness(0, 0, 6, 0);
             Cursor = Cursors.Hand;
             Child = _label;
+            this.WithRadius(CornerRole.Chip);
             Sync();
 
             MouseLeftButtonUp += (_, e) =>
@@ -349,11 +350,264 @@ internal static class Widgets
 
         private void Sync()
         {
-            Background = _on ? Theme.Frozen(0x33, 0x7A, 0xF0, 0xD8) : Theme.Frozen(0x0A, 0xFF, 0xFF, 0xFF);
-            BorderBrush = _on ? Theme.Frozen(0x66, 0x7A, 0xF0, 0xD8) : Theme.HairStrong;
+            Background = _on ? Theme.AccentSoft : Theme.ControlBg;
+            BorderBrush = _on ? Theme.AccentLine : Theme.HairStrong;
             BorderThickness = new Thickness(1);
             _label.Foreground = _on ? Theme.Text : Theme.Dim;
             _label.FontWeight = _on ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+    }
+
+    // ---------------------------------------------------------------- 皮肤选择
+
+    /// <summary>三张可点击的皮肤卡片：墨夜 / 纯黑 / Claude。点一下只预览，保存才落盘。</summary>
+    public sealed class SkinPicker : Grid
+    {
+        private sealed class Item
+        {
+            public string Key;
+            public Border Host;
+            public TextBlock Check;
+        }
+
+        private readonly List<Item> _items = new();
+        private string _value;
+        public event Action<string> Changed;
+
+        public SkinPicker(string value)
+        {
+            _value = Theme.Normalize(value);
+            for (int i = 0; i < 3; i++)
+                ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            AddCard(0, Theme.Ink, "墨夜", "深色半透明 · 薄荷点缀");
+            AddCard(1, Theme.Solid, "纯黑", "纯黑不透明 · 同一套冷色");
+            AddCard(2, Theme.Claude, "Claude", "暖纸衬线 · 陶土与慢动效");
+        }
+
+        private void AddCard(int column, string key, string title, string desc)
+        {
+            var heading = new TextBlock
+            {
+                Text = title,
+                FontFamily = Theme.Display,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.Text,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var check = new TextBlock
+            {
+                Text = "\u2713",
+                FontFamily = new FontFamily("Segoe UI Symbol, Segoe UI"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = Theme.AccentInk,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            var titleRow = new Grid { Margin = new Thickness(0, 9, 0, 0) };
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleRow.Children.Add(heading);
+            Grid.SetColumn(check, 1);
+            titleRow.Children.Add(check);
+
+            var stack = new StackPanel();
+            stack.Children.Add(Swatch(key));
+            stack.Children.Add(titleRow);
+            stack.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontFamily = Theme.Ui,
+                FontSize = 10,
+                Foreground = Theme.Faint,
+                Margin = new Thickness(0, 3, 0, 0),
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            var host = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(9, 9, 9, 10),
+                Margin = new Thickness(0, 0, column == 2 ? 0 : 8, 0),
+                Cursor = Cursors.Hand,
+                Child = stack,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new ScaleTransform(1, 1),
+                ToolTip = "点击即时预览；取消会恢复原皮肤",
+            };
+            host.WithRadius(CornerRole.Card);
+            Grid.SetColumn(host, column);
+            Children.Add(host);
+
+            var item = new Item { Key = key, Host = host, Check = check };
+            _items.Add(item);
+            Sync(item);
+
+            host.MouseEnter += (_, _) =>
+            {
+                if (_value != key) host.Background = Theme.Hover;
+            };
+            host.MouseLeave += (_, _) =>
+            {
+                host.Background = _value == key ? Theme.AccentSoft : Theme.ControlBg;
+                Scale(host, 1);
+            };
+            host.PreviewMouseLeftButtonDown += (_, _) => Scale(host, 0.975);
+            host.PreviewMouseLeftButtonUp += (_, e) =>
+            {
+                Scale(host, 1);
+                if (_value == key) return;
+                _value = key;
+                foreach (var it in _items) Sync(it);
+                Changed?.Invoke(key);
+            };
+        }
+
+        private void Sync(Item item)
+        {
+            bool on = item.Key == _value;
+            item.Host.Background = on ? Theme.AccentSoft : Theme.ControlBg;
+            item.Host.BorderBrush = on ? Theme.Accent : Theme.HairStrong;
+            item.Host.BorderThickness = new Thickness(on ? 1.5 : 1);
+            item.Check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private static void Scale(Border host, double to)
+        {
+            if (host.RenderTransform is ScaleTransform st)
+            {
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, Theme.Anim(to, 110));
+                st.BeginAnimation(ScaleTransform.ScaleYProperty, Theme.Anim(to, 110));
+            }
+        }
+
+        /// <summary>缩略图故意写死三套配色，这样每张卡片永远展示自己的皮肤，而不是当前皮肤。</summary>
+        private static FrameworkElement Swatch(string key)
+        {
+            Color bg, border, fg, accent, track, dim;
+            string family;
+            double barWidth;
+            bool gradient = false;
+
+            if (key == Theme.Claude)
+            {
+                bg = Color.FromRgb(0xEF, 0xEA, 0xE0);
+                border = Color.FromRgb(0xCF, 0xC7, 0xB8);
+                fg = Color.FromRgb(0x1A, 0x1A, 0x1A);
+                accent = Color.FromRgb(0xCD, 0x6F, 0x47);
+                track = Color.FromArgb(0x1F, 0x1A, 0x1A, 0x1A);
+                dim = Color.FromRgb(0x67, 0x5F, 0x52);
+                family = "Georgia, Noto Serif SC";
+                barWidth = 54;
+            }
+            else if (key == Theme.Solid)
+            {
+                bg = Color.FromRgb(0x0B, 0x0B, 0x0D);
+                border = Color.FromRgb(0x2A, 0x2A, 0x2E);
+                fg = Color.FromRgb(0xF5, 0xF5, 0xF7);
+                accent = Color.FromRgb(0x7A, 0xF0, 0xD8);
+                track = Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF);
+                dim = Color.FromRgb(0x9A, 0x9A, 0xA2);
+                family = "Segoe UI, Microsoft YaHei UI";
+                barWidth = 42;
+            }
+            else
+            {
+                bg = Color.FromRgb(0x18, 0x1A, 0x20);
+                border = Color.FromRgb(0x36, 0x39, 0x43);
+                fg = Color.FromRgb(0xF5, 0xF5, 0xF7);
+                accent = Color.FromRgb(0x7A, 0xF0, 0xD8);
+                track = Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF);
+                dim = Color.FromRgb(0x9A, 0x9A, 0xA2);
+                family = "Segoe UI, Microsoft YaHei UI";
+                barWidth = 62;
+                gradient = true;
+            }
+
+            Brush background;
+            if (gradient)
+            {
+                var gradientBrush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                };
+                gradientBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0x24, 0x28, 0x31), 0));
+                gradientBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0x10, 0x12, 0x17), 1));
+                background = gradientBrush;
+            }
+            else
+            {
+                background = new SolidColorBrush(bg);
+            }
+
+            var top = new Grid();
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var aa = new TextBlock
+            {
+                Text = "Aa",
+                FontFamily = new FontFamily(family),
+                FontSize = key == Theme.Claude ? 20 : 18,
+                FontWeight = key == Theme.Claude ? FontWeights.Normal : FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(fg),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            top.Children.Add(aa);
+            var dot = new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = new SolidColorBrush(accent),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 1, 0),
+            };
+            Grid.SetColumn(dot, 1);
+            top.Children.Add(dot);
+
+            var trackBar = new Border
+            {
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(track),
+                Child = new Border
+                {
+                    Width = barWidth,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    CornerRadius = new CornerRadius(2),
+                    Background = new SolidColorBrush(accent),
+                },
+            };
+
+            var caption = new TextBlock
+            {
+                Text = key == Theme.Claude ? "The quiet type." : key == Theme.Solid ? "solid / ink" : "dark / mint",
+                FontFamily = new FontFamily(key == Theme.Claude ? "Georgia" : "Segoe UI"),
+                FontSize = 8.5,
+                Foreground = new SolidColorBrush(dim),
+                Margin = new Thickness(0, 0, 0, 3),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(top);
+            stack.Children.Add(caption);
+            stack.Children.Add(trackBar);
+
+            return new Border
+            {
+                Height = 64,
+                Padding = new Thickness(10, 6, 10, 8),
+                Background = background,
+                BorderBrush = new SolidColorBrush(border),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                ClipToBounds = true,
+                Child = stack,
+            };
         }
     }
 
@@ -366,8 +620,8 @@ internal static class Widgets
         element.RenderTransform = tt;
 
         element.BeginAnimation(UIElement.OpacityProperty,
-            new DoubleAnimation(1, TimeSpan.FromMilliseconds(170)) { EasingFunction = Theme.Ease });
+            new DoubleAnimation(1, Theme.Ms(170)) { EasingFunction = Theme.Ease });
         tt.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(0, TimeSpan.FromMilliseconds(220)) { EasingFunction = Theme.Ease });
+            new DoubleAnimation(0, Theme.Ms(220)) { EasingFunction = Theme.Ease });
     }
 }

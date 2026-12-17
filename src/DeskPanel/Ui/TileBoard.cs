@@ -22,9 +22,14 @@ internal sealed class TileBoard : Canvas
     private bool _running;
     private double _lastTime;
 
-    // 果冻感：欠阻尼弹簧
-    private const double Omega = 22.0;
-    private const double Zeta = 0.52;
+    /// <summary>磁贴整批重建前清掉旧引用，否则 Dictionary 会一直抓着已经离开视觉树的旧磁贴。</summary>
+    public void Reset()
+    {
+        Stop();
+        _targets.Clear();
+        _velocity.Clear();
+        SkipAnimation = null;
+    }
 
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -131,8 +136,11 @@ internal sealed class TileBoard : Canvas
 
             _velocity.TryGetValue(child, out var v);
 
-            double ax = Omega * Omega * (target.X - x) - 2 * Zeta * Omega * v.X;
-            double ay = Omega * Omega * (target.Y - y) - 2 * Zeta * Omega * v.Y;
+            // 弹簧手感由当前皮肤决定：墨夜偏脆，Claude 更软、更慢。
+            double omega = Theme.TileOmega;
+            double zeta = Theme.TileZeta;
+            double ax = omega * omega * (target.X - x) - 2 * zeta * omega * v.X;
+            double ay = omega * omega * (target.Y - y) - 2 * zeta * omega * v.Y;
 
             v = new Vector(v.X + ax * dt, v.Y + ay * dt);
             x += v.X * dt;

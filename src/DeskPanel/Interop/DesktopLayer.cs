@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -62,17 +63,18 @@ internal sealed class DesktopLayer : IDisposable
         var rect = new Native.RECT();
         if (!Native.GetWindowRect(_hwnd, ref rect)) return;
 
-        // 每 500ms 更新一次「是不是被全屏窗口完全盖住了」。
-        // WPF 不知道自己被遮挡，分层窗口会继续每秒重绘整窗 —— 看全屏视频时这部分全是白烧。
-        bool covered = IsFullyCovered(rect);
+        // 每 500ms 更新一次暂停状态：被别的窗口完全盖住、隐藏、最小化或 DWM 隐藏时，
+        // WPF 自己并不知道，仍会继续做每秒更新 / 分层窗口合成。状态变化推给主窗口统一停摆。
+        bool covered = IsPaused(rect);
         if (covered != _covered)
         {
             _covered = covered;
             if (_coverLogBudget > 0)
             {
                 _coverLogBudget--;
-                Log($"covered={covered}");
+                Log($"paused={covered}");
             }
+            PausedChanged?.Invoke(covered);
         }
 
         if (!_pinToDesktop) return;
@@ -125,11 +127,28 @@ internal sealed class DesktopLayer : IDisposable
     private volatile bool _covered;
     private int _coverLogBudget = 10;
 
+    /// <summary>暂停状态变化（被完全遮挡、隐藏、最小化、DWM 隐藏）。在 UI 线程触发。</summary>
+    public event Action<bool> PausedChanged;
+
     /// <summary>
-    /// 面板是否被别的窗口完全盖住（比如全屏看视频）。
-    /// 3 列 × 6 行采样，只要有一个点还露在自己身上就算可见。
+    /// 面板是否处于暂停态（隐藏 / 最小化 / DWM cloaked / 被别的窗口完全盖住）。
+    /// 全屏看视频时 4 列 × 8 行采样点会全部落到盖过来的应用窗口上；只要有一个点还露在自己身上就算可见。
     /// </summary>
     public bool Covered => _covered;
+
+    /// <summary>完全隐形 / 被盖住：不显示、最小化、DWM cloaked，或 4×8 采样点全被别的窗口挡住。</summary>
+    private bool IsPaused(Native.RECT rect)
+    {
+        if (_hwnd == IntPtr.Zero) return true;
+        if (!Native.IsWindowVisible(_hwnd) || Native.IsIconic(_hwnd)) return true;
+        try
+        {
+            if (Native.DwmGetWindowAttribute(_hwnd, Native.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
+        }
+        catch { }
+        return IsFullyCovered(rect);
+    }
 
     private bool IsFullyCovered(Native.RECT rect)
     {
@@ -140,20 +159,36 @@ internal sealed class DesktopLayer : IDisposable
         const int inset = 12;
         int left = rect.Left + inset, right = rect.Right - inset;
         int top = rect.Top + inset, bottom = rect.Bottom - inset;
+        bool sawZero = false;
 
-        for (int row = 0; row < 6; row++)
+        for (int row = 0; row < 8; row++)
         {
-            int y = top + (bottom - top) * row / 5;
-            for (int col = 0; col < 3; col++)
+            int y = top + (bottom - top) * row / 7;
+            for (int col = 0; col < 4; col++)
             {
-                int x = left + (right - left) * col / 2;
+                int x = left + (right - left) * col / 3;
                 IntPtr hit = Native.WindowFromPoint(new Native.POINT { X = x, Y = y });
                 if (hit == _hwnd) return false;
+                // Direct3D 独占全屏时 WindowFromPoint 全部返回 0；这种情况只在系统也报告全屏状态时才算遮挡。
+                // 不能用前台窗口矩形单独判断：Win+D 后前台可能仍停在旧应用上，但桌面上的面板其实可见了。
+                if (hit == IntPtr.Zero)
+                {
+                    sawZero = true;
+                    continue;
+                }
                 // 看到桌面宿主说明面板不在正确的层级（Pin 会去纠正），别把它当成「被应用盖住」冻住
-                if (hit == IntPtr.Zero || IsDesktopHost(hit)) return false;
+                if (IsDesktopHost(hit)) return false;
             }
         }
-        return true;
+        if (!sawZero) return true;
+        try
+        {
+            if (Native.SHQueryUserNotificationState(out int state) == 0 &&
+                (state == Native.QUNS_BUSY || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN || state == Native.QUNS_PRESENTATION_MODE))
+                return true;
+        }
+        catch { }
+        return false;
     }
 
     /// <summary>桌面宿主窗口（Progman / WorkerW / SHELLDLL_DefView 及其子窗口）。</summary>

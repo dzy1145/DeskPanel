@@ -14,7 +14,7 @@
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.5.5</Version>
+    <Version>1.11.0</Version>
     <DebugType>embedded</DebugType>
 
     <!-- NuGet / 程序信息 -->
@@ -32,6 +32,10 @@
 
   <ItemGroup>
     <Resource Include="Resources\app.ico" />
+    <Content Include="Scripts\WiredGuard.ps1">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

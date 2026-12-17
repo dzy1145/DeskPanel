@@ -33,39 +33,39 @@ internal sealed class AppTile : Border
         AllowDrop = true;              // 让 WPF 的拖放命中这一格（外部拖入时要能接住）
         Height = 56;
         Margin = new Thickness(0, 0, 4, 4);
-        CornerRadius = new CornerRadius(12);
         Background = Brushes.Transparent;
         Cursor = Cursors.Hand;
         RenderTransformOrigin = new Point(0.5, 0.5);
         RenderTransform = new ScaleTransform(1, 1);
         ToolTip = string.IsNullOrWhiteSpace(item.Target) ? "未设置目标" : item.Target;
+        this.WithRadius(CornerRole.Tile);
 
         bool url = IsUrl(item.Target);
 
         var root = new Grid();
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
-        var iconHost = new Grid { Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Center };
+        var iconHost = new Grid { Width = 26, Height = 26, HorizontalAlignment = HorizontalAlignment.Center };
 
         var (bg, letter) = Favicons.Letter(item.Name, item.Target ?? item.Name);
         _letter = new Border
         {
-            CornerRadius = new CornerRadius(7),
             Background = bg,
             Child = new TextBlock
             {
                 Text = letter,
                 FontFamily = Theme.Ui,
-                FontSize = 12,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Theme.Frozen(0xFF, 0x0B, 0x0C, 0x10),
+                Foreground = Theme.LetterInk,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
         };
+        _letter.WithRadius(CornerRole.MiniButton);
         iconHost.Children.Add(_letter);
 
-        _image = new Image { Width = 24, Height = 24 };
+        _image = new Image { Width = 26, Height = 26 };
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
         iconHost.Children.Add(_image);
 
@@ -89,13 +89,13 @@ internal sealed class AppTile : Border
         {
             Text = item.Name,
             FontFamily = Theme.Ui,
-            FontSize = 10.5,
+            FontSize = 11,
             Foreground = string.IsNullOrWhiteSpace(item.Target) ? Theme.Faint : Theme.Dim,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 4, 0, 0),
+            Margin = new Thickness(0, 5, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextAlignment = TextAlignment.Center,
-            MaxWidth = 80,
+            MaxWidth = 92,
         };
         stack.Children.Add(_label);
 
@@ -106,8 +106,8 @@ internal sealed class AppTile : Border
             Width = 16,
             Height = 16,
             CornerRadius = new CornerRadius(8),
-            Background = Theme.Frozen(0xD9, 0x2A, 0x2D, 0x33),
-            BorderBrush = Theme.Frozen(0x40, 0xFF, 0xFF, 0xFF),
+            Background = Theme.OverlayBg,
+            BorderBrush = Theme.BadgeBorder,
             BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -119,7 +119,7 @@ internal sealed class AppTile : Border
                 Text = "\u00D7",
                 FontFamily = Theme.Ui,
                 FontSize = 11,
-                Foreground = Theme.Text,
+                Foreground = Theme.OverlayFg,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
@@ -182,7 +182,7 @@ internal sealed class AppTile : Border
     }
 
     public void Highlight(bool on)
-        => Background = on ? Theme.Frozen(0x33, 0x2B, 0xE0, 0xC8) : Brushes.Transparent;
+        => Background = on ? Theme.Selection : Brushes.Transparent;
 
     private void ShowMenu()
     {

@@ -29,7 +29,10 @@ public sealed class MainWindow : Window
 {
 	private readonly Config _cfg;
 
-	private readonly Dictionary<string, MetricRow> _metricRows = new Dictionary<string, MetricRow>();
+	/// <summary>这次启动是否真的启用了系统亚克力（claude 皮肤永远用不透明暖纸）。</summary>
+	private readonly bool _acrylicActive;
+
+	private readonly Dictionary<string, MetricRow> _metricRows = new Dictionary<string, MetricRow>(StringComparer.OrdinalIgnoreCase);
 
 	/// <summary>指标区的容器（盘符行热替换要用）。</summary>
 	private StackPanel _metricHost;
@@ -54,10 +57,19 @@ public sealed class MainWindow : Window
 
 	private readonly List<ServiceRow> _serviceRows = new();
 
+	/// <summary>内置的「屏蔽网线」服务行（不属于可编辑的 _cfg.Services）。</summary>
+	private ServiceRow _wiredRow;
+	private bool _wiredBlocked;
+	private bool _wiredBusy;
+	private int _serviceRunning;
+
 	private StackPanel _servicesSection;
 
 
 	private DesktopLayer _layer;
+
+	/// <summary>主面板隐藏 / 被全屏应用完全盖住时为 true：所有周期更新、动画和采集都停。</summary>
+	private volatile bool _renderingPaused;
 
 	private MetricsEngine _metrics;
 
@@ -97,6 +109,9 @@ public sealed class MainWindow : Window
 	private UsageRing _ringMonth;
 
 	private TextBlock _usageHint;
+
+	/// <summary>额度视图切换的淡出定时器；快速连点时必须停掉上一只，否则旧 tick 会把新选中的视图折叠。</summary>
+	private DispatcherTimer _usageSwitchTimer;
 
 	private bool _usageBusy;
 
@@ -139,11 +154,15 @@ public sealed class MainWindow : Window
 	public MainWindow()
 	{
 		_cfg = Config.Load();
+		_wiredBlocked = WiredGuard.IsBlocked;
+		_cfg.Theme = Theme.Normalize(_cfg.Theme);
+		Theme.Apply(_cfg.Theme);
+		_acrylicActive = _cfg.Acrylic && !Theme.IsClaude;
 		base.Title = "DeskPanel";
 		base.WindowStyle = WindowStyle.None;
 		base.ResizeMode = ResizeMode.NoResize;
 		base.ShowInTaskbar = false;
-		base.AllowsTransparency = !_cfg.Acrylic;
+		base.AllowsTransparency = !_acrylicActive;
 		base.Background = Brushes.Transparent;
 		base.Width = _cfg.Width;
 		base.Height = 900.0;
@@ -159,14 +178,17 @@ public sealed class MainWindow : Window
 		Grid grid = new Grid();
 		Border element = new Border
 		{
-			Background = ((_cfg.Theme == "solid") ? Theme.SurfaceSolid : Theme.Surface),
+			Background = Theme.Surface,
 			BorderBrush = Theme.Hair,
 			BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0)
 		};
 		grid.Children.Add(element);
+		// 暖纸皮肤的纸纹与轻微受光，铺在底色之上、所有控件之下。
+		grid.Children.Add(new PaperTexture());
 		Grid grid2 = new Grid
 		{
-			Margin = new Thickness(15.0, 16.0, 14.0, 12.0)
+			// 纸感版面先把四周松开：左右 20 / 18，上下 18 / 14 DIP（旧：15 / 14，16 / 12）。
+			Margin = new Thickness(20.0, 18.0, 18.0, 14.0)
 		};
 		for (int i = 0; i < 9; i++)
 		{
@@ -197,16 +219,16 @@ public sealed class MainWindow : Window
 			Width = GridLength.Auto
 		});
 		_clock.FontFamily = Theme.Num;
-		_clock.FontSize = 17.0;
+		_clock.FontSize = 19.0;
 		_clock.Foreground = Theme.Text;
 		_clock.Text = DateTime.Now.ToString(_cfg.ClockSeconds > 0 ? "HH:mm:ss" : "HH:mm");
 		_clock.Visibility = (_cfg.ShowClock ? Visibility.Visible : Visibility.Collapsed);
 		grid3.Children.Add(_clock);
 		_hint.FontFamily = Theme.Ui;
-		_hint.FontSize = 9.5;
+		_hint.FontSize = 10.0;
 		_hint.Foreground = Theme.Faint;
 		_hint.VerticalAlignment = VerticalAlignment.Bottom;
-		_hint.Margin = new Thickness(0.0, 0.0, 0.0, 2.0);
+		_hint.Margin = new Thickness(0.0, 0.0, 0.0, 3.0);
 		_hint.Text = "Win+D";
 		Grid.SetColumn(_hint, 2);
 		grid3.Children.Add(_hint);
@@ -229,7 +251,7 @@ public sealed class MainWindow : Window
 		{
 			Text = "\u2699",
 			FontFamily = Theme.Ui,
-			FontSize = 11.5,
+			FontSize = 12.5,
 			Foreground = Theme.Faint,
 			HorizontalAlignment = HorizontalAlignment.Center,
 			VerticalAlignment = VerticalAlignment.Center
@@ -238,16 +260,16 @@ public sealed class MainWindow : Window
 
 		var gear = new Border
 		{
-			Width = 20,
-			Height = 20,
+			Width = 22,
+			Height = 22,
 			Margin = new Thickness(0, 0, 6, 0),
-			CornerRadius = new CornerRadius(6),
 			Background = Brushes.Transparent,
 			VerticalAlignment = VerticalAlignment.Center,
 			Cursor = Cursors.Hand,
 			ToolTip = "设置",
 			Child = gearContent,
 		};
+		gear.WithRadius(CornerRole.IconButton);
 		_gear = gear;
 		gear.MouseEnter += delegate { gear.Background = Theme.Hover; };
 		gear.MouseLeave += delegate { gear.Background = Brushes.Transparent; };
@@ -261,7 +283,7 @@ public sealed class MainWindow : Window
 		grid2.Children.Add(grid3);
 		StackPanel stackPanel = new StackPanel
 		{
-			Margin = new Thickness(0.0, 16.0, 0.0, 0.0)
+			Margin = new Thickness(0.0, 17.0, 0.0, 0.0)
 		};
 		_metricHost = stackPanel;
 		AddMetric(stackPanel, "CPU", "cpu", Theme.Accent);
@@ -269,7 +291,7 @@ public sealed class MainWindow : Window
 		AddMetric(stackPanel, "内存", "mem", Theme.Text);
 		foreach (string drife in _cfg.Drives)
 		{
-			AddMetric(stackPanel, drife, "drive:" + drife, Theme.Frozen(byte.MaxValue, 184, 196, 214));
+			AddMetric(stackPanel, drife, "drive:" + drife, Theme.Drive);
 		}
 		Grid.SetRow(stackPanel, 1);
 		grid2.Children.Add(stackPanel);
@@ -306,9 +328,10 @@ public sealed class MainWindow : Window
 		stackPanel3.Children.Add(new TextBlock
 		{
 			Text = "服务",
-			FontFamily = Theme.Ui,
-			FontSize = 10.0,
-			Foreground = Theme.Faint,
+			FontFamily = Theme.Display,
+			FontSize = 12.5,
+			FontWeight = FontWeights.SemiBold,
+			Foreground = Theme.Dim,
 			VerticalAlignment = VerticalAlignment.Center,
 			Margin = new Thickness(4.0, 0.0, 0.0, 0.0)
 		});
@@ -326,7 +349,7 @@ public sealed class MainWindow : Window
 
 		_servicesSection = new StackPanel
 		{
-			Margin = new Thickness(0.0, 8.0, 0.0, 0.0)
+			Margin = new Thickness(0.0, 10.0, 0.0, 0.0)
 		};
 		stackPanel2.Children.Add(_servicesSection);
 		RebuildServiceRows();
@@ -370,7 +393,7 @@ public sealed class MainWindow : Window
 			HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
 			Content = _startupList,
 			Margin = new Thickness(0.0, 4.0, 0.0, 0.0),
-			MaxHeight = 196.0
+			MaxHeight = StartupRow.RowHeight * 7
 		};
 		Grid.SetRow(scrollViewer, 1);
 		_startupScroll = scrollViewer;
@@ -393,13 +416,13 @@ public sealed class MainWindow : Window
 		});
 		_usageTitle = new Border
 		{
-			CornerRadius = new CornerRadius(6.0),
 			Background = Brushes.Transparent,
 			Padding = new Thickness(4.0, 2.0, 6.0, 2.0),
 			HorizontalAlignment = HorizontalAlignment.Stretch,
 			Cursor = Cursors.Hand,
-			ToolTip = "点一下切换：OpenCode Go 三环 ⇄ DeepSeek 官方余额"
+			ToolTip = null
 		};
+		_usageTitle.WithRadius(CornerRole.Ghost);
 		TextBlock titleText = Parts.Section("额度");
 		titleText.Margin = new Thickness(0.0);
 		titleText.VerticalAlignment = VerticalAlignment.Center;
@@ -412,7 +435,7 @@ public sealed class MainWindow : Window
 		};
 		_usageTitle.MouseLeave += delegate
 		{
-			titleText.Foreground = Theme.Faint;
+			titleText.Foreground = Theme.Dim;
 			_usageTitle.Background = Brushes.Transparent;
 		};
 		_usageTitle.MouseLeftButtonUp += delegate(object _, MouseButtonEventArgs e)
@@ -469,6 +492,10 @@ public sealed class MainWindow : Window
 			RefreshUsage();
 		};
 		_usageBody.Children.Add(_goView);
+        _codexView.Children.Add(_codexShort);
+        _codexView.Children.Add(_codexWeek);
+        _codexView.MouseLeftButtonUp += (_, _) => RefreshCodex();
+        _usageBody.Children.Add(_codexView);
 		_dsView = BuildDeepSeekView();
 		_usageBody.Children.Add(_dsView);
 		_qfView = BuildQianfanView();
@@ -478,24 +505,24 @@ public sealed class MainWindow : Window
 		grid2.Children.Add(stackPanel5);
 		_usageSection = stackPanel5;
 		// 没启用额度区就整块隐藏，也不发请求
-		stackPanel5.Visibility = (_cfg.Usage.Enabled ? Visibility.Visible : Visibility.Collapsed);
-		OpenCodeUsage.Snapshot snapshot = OpenCodeUsage.LoadCache();
+		stackPanel5.Visibility = (_cfg.Usage.HasSources ? Visibility.Visible : Visibility.Collapsed);
+		OpenCodeUsage.Snapshot snapshot = _cfg.Usage.Active("go") ? OpenCodeUsage.LoadCache() : null;
 		if (snapshot != null)
 		{
 			ApplyUsage(snapshot, stale: true);
 		}
-		DeepSeekBalance.Snapshot snapshot2 = DeepSeekBalance.LoadCache();
+		DeepSeekBalance.Snapshot snapshot2 = _cfg.Usage.Active("deepseek") ? DeepSeekBalance.LoadCache() : null;
 		if (snapshot2 != null)
 		{
 			ApplyBalance(snapshot2, stale: true);
 		}
-		QianfanCredits.Snapshot snapshot3 = QianfanCredits.LoadCache();
+		QianfanCredits.Snapshot snapshot3 = _cfg.Usage.Active("qianfan") ? QianfanCredits.LoadCache() : null;
 		if (snapshot3 != null)
 		{
 			ApplyQianfan(snapshot3, stale: true);
 		}
-		_mode = (string.IsNullOrWhiteSpace(_cfg.Usage.Mode) ? "go" : _cfg.Usage.Mode.Trim().ToLowerInvariant());
-		ShowUsageBody(animated: false);
+		_mode = _cfg.Usage.Resolve(_cfg.Usage.Mode);
+		if (_cfg.Usage.HasSources) ShowUsageBody(animated: false);
 		RefreshUsage();
 		RefreshBalance();
 		RefreshQianfan();
@@ -505,12 +532,14 @@ public sealed class MainWindow : Window
 		};
 		_usageTimer.Tick += delegate
 		{
+			if (_renderingPaused) return;
 			RefreshUsage();
 			RefreshBalance();
 			RefreshQianfan();
-			ApplyQianfanBar(_lastQianfan);   // 时间条每分钟自己走，不用等网络
+			RefreshCodex();
+            ApplyQianfanBar(_lastQianfan);   // 时间条每分钟自己走，不用等网络
 		};
-		if (_cfg.Usage.Enabled)
+		if (_cfg.Usage.HasSources)
 		{
 			_usageTimer.Start();
 		}
@@ -533,10 +562,10 @@ public sealed class MainWindow : Window
 			Text = "¥--",
 			FontFamily = Theme.Num,
 			FontSize = 30.0,
-			FontWeight = FontWeights.SemiBold,
 			Foreground = Theme.Text,
 			HorizontalAlignment = HorizontalAlignment.Center
 		};
+		_dsTotal.AsMetricValue();
 		obj.Children.Add(_dsTotal);
 		_dsSub = new TextBlock
 		{
@@ -586,9 +615,9 @@ public sealed class MainWindow : Window
 			Text = "--%",
 			FontFamily = Theme.Num,
 			FontSize = 26,
-			FontWeight = FontWeights.SemiBold,
 			Foreground = Theme.Text,
 		};
+		_qfPercent.AsMetricValue();
 		row.Children.Add(_qfPercent);
 
 		_qfLine = new TextBlock
@@ -609,7 +638,7 @@ public sealed class MainWindow : Window
 		{
 			Height = 6,
 			CornerRadius = new CornerRadius(3),
-			Background = Theme.Frozen(0x24, 0xFF, 0xFF, 0xFF),
+			Background = Theme.Track,
 			Margin = new Thickness(0, 8, 0, 0),
 			ClipToBounds = true,
 		};
@@ -711,7 +740,7 @@ public sealed class MainWindow : Window
 
 	private void RefreshQianfan()
 	{
-		if (!_cfg.Usage.Enabled || _qfBusy) return;
+		if (!_cfg.Usage.Active("qianfan") || _qfBusy) return;
 		if (string.IsNullOrWhiteSpace(_cfg.Usage.QianfanCurl)) return;
 
 		_qfBusy = true;
@@ -723,6 +752,7 @@ public sealed class MainWindow : Window
 			base.Dispatcher.BeginInvoke((Action)delegate
 			{
 				_qfBusy = false;
+				if (_renderingPaused) return;
 				if (snap.Ok)
 				{
 					ApplyQianfan(snap, stale: false);
@@ -745,18 +775,16 @@ public sealed class MainWindow : Window
 	}
 	private void ToggleUsageMode()
 	{
-		// Go 三环 → DeepSeek 余额 → 百度千帆积分 → 回到 Go
-		_mode = _mode switch
-		{
-			"go" => "deepseek",
-			"deepseek" => "qianfan",
-			_ => "go",
-		};
-		_cfg.Usage.Mode = _mode;
-		_cfg.Save();
+		var next = _cfg.Usage.Resolve(_mode, advance: true);
+        if (next == "" || next == _mode) return;
+        _mode = next;
+        _cfg.Usage.Mode = _mode;
+		bool saved = _cfg.Save();
 		ShowUsageBody(animated: true);
+		if (!saved) _hint.Text = "保存失败：" + _cfg.LastSaveError;
 		switch (_mode)
 		{
+            case "codex": break;
 			case "deepseek":
 				RefreshBalance();
 				break;
@@ -771,19 +799,30 @@ public sealed class MainWindow : Window
 
 	private void ShowUsageBody(bool animated)
 	{
-		FrameworkElement frameworkElement = _mode switch
+		_usageSwitchTimer?.Stop();
+		_usageSwitchTimer = null;
+		_usageHint.Text = "";
+        _usageHint.ToolTip = null;
+        RefreshCodex();
+        FrameworkElement frameworkElement = _mode switch
 		{
 			"deepseek" => _dsView,
 			"qianfan" => _qfView,
+            "codex" => _codexView,
 			_ => _goView,
 		};
 		_usageTitleText.Text = _mode switch
 		{
 			"deepseek" => "额度 · DeepSeek ⇄",
 			"qianfan" => "额度 · 千帆 ⇄",
+            "codex" => "额度 · Codex ⇄",
 			_ => "额度 · Go ⇄",
 		};
-		foreach (FrameworkElement other in new FrameworkElement[] { _goView, _dsView, _qfView })
+		var names = UsageCfg.Sources.Where(x => _cfg.Usage.Visible(x.Id)).Select(x => x.Name).ToArray();
+        _usageTitle.IsHitTestVisible = names.Length > 1;
+        _usageTitle.ToolTip = names.Length > 1 ? string.Join(" · ", names) : null;
+        if (names.Length == 1) _usageTitleText.Text = _usageTitleText.Text.Replace(" ⇄", "");
+        foreach (FrameworkElement other in new FrameworkElement[] { _goView, _dsView, _qfView, _codexView })
 		{
 			if (other != null && other != frameworkElement)
 			{
@@ -791,7 +830,7 @@ public sealed class MainWindow : Window
 				other.IsHitTestVisible = false;
 			}
 		}
-		FrameworkElement hide = new FrameworkElement[] { _goView, _dsView, _qfView }
+		FrameworkElement hide = new FrameworkElement[] { _goView, _dsView, _qfView, _codexView }
 			.FirstOrDefault(x => x != null && x != frameworkElement);
 		frameworkElement.Visibility = Visibility.Visible;
 		frameworkElement.IsHitTestVisible = true;
@@ -807,26 +846,28 @@ public sealed class MainWindow : Window
 		frameworkElement.Opacity = 0.0;
 		TranslateTransform translateTransform = (TranslateTransform)(frameworkElement.RenderTransform = new TranslateTransform(0.0, 10.0));
 		hide.IsHitTestVisible = false;
-		hide.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(110.0))
+		hide.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, Theme.Ms(110.0))
 		{
 			EasingFunction = ease
 		});
-		translateTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(260.0))
+		translateTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, Theme.Ms(260.0))
 		{
 			EasingFunction = ease
 		});
-		frameworkElement.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(210.0))
+		frameworkElement.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, Theme.Ms(210.0))
 		{
 			EasingFunction = ease,
-			BeginTime = TimeSpan.FromMilliseconds(70.0)
+			BeginTime = Theme.Ms(70.0)
 		});
 		DispatcherTimer timer = new DispatcherTimer
 		{
-			Interval = TimeSpan.FromMilliseconds(130.0)
+			Interval = Theme.Ms(130.0)
 		};
+		_usageSwitchTimer = timer;
 		timer.Tick += delegate
 		{
 			timer.Stop();
+			if (ReferenceEquals(_usageSwitchTimer, timer)) _usageSwitchTimer = null;
 			hide.Visibility = Visibility.Collapsed;
 			hide.BeginAnimation(UIElement.OpacityProperty, null);
 			hide.Opacity = 1.0;
@@ -836,7 +877,7 @@ public sealed class MainWindow : Window
 
 	private void RefreshBalance()
 	{
-		if (!_cfg.Usage.Enabled || _balanceBusy)
+		if (!_cfg.Usage.Active("deepseek") || _balanceBusy)
 		{
 			return;
 		}
@@ -850,6 +891,7 @@ public sealed class MainWindow : Window
 				base.Dispatcher.BeginInvoke((Action)delegate
 				{
 					_balanceBusy = false;
+					if (_renderingPaused) return;
 					if (snap.Error != null)
 					{
 						DeepSeekBalance.Snapshot snapshot = _lastBalance ?? DeepSeekBalance.LoadCache();
@@ -894,9 +936,43 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private void RefreshUsage()
+	private readonly UniformGrid _codexView = new() { Columns = 2, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+    private readonly UsageRing _codexShort = new() { Label = "5h", Window = TimeSpan.FromHours(5) };
+    private readonly UsageRing _codexWeek = new() { Label = "周", Window = TimeSpan.FromDays(7) };
+    private bool _readingCodex;
+
+    private async void RefreshCodex()
+    {
+        if (_mode != "codex" || !_cfg.Usage.Active("codex") || _readingCodex) return;
+        _readingCodex = true;
+        CodexUsage data = null;
+        try { data = await Task.Run(CodexUsage.Read); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException) { }
+        // 构造窗口时可能尚未安装 WPF 同步上下文，显式回到窗口线程。
+        if (!Dispatcher.HasShutdownStarted)
+            _ = Dispatcher.InvokeAsync(() => ApplyCodex(data));
+    }
+
+    private void ApplyCodex(CodexUsage data)
+    {
+        _readingCodex = false;
+        if (_mode != "codex" || !_cfg.Usage.Active("codex")) return;
+        var now = DateTime.Now;
+        void Apply(UsageRing ring, UsageWindow window)
+        {
+            bool valid = window != null && window.ResetsAt > now;
+            ring.Set(valid ? window.Percent : 0, valid ? window.ResetsAt : default, valid);
+            ring.ToolTip = valid ? $"已用 {window.Percent}% · {window.ResetsAt:MM-dd HH:mm} 重置" : "暂无有效记录";
+        }
+        Apply(_codexShort, data?.Short);
+        Apply(_codexWeek, data?.Week);
+        _usageHint.Text = data == null ? "暂无记录" : data.At.ToString(data.At.Date == now.Date ? "HH:mm" : "MM-dd HH:mm");
+        _usageHint.ToolTip = data == null ? null : $"Codex 本地记录 · {data.At:yyyy-MM-dd HH:mm:ss}";
+    }
+
+    private void RefreshUsage()
 	{
-		if (!_cfg.Usage.Enabled || _usageBusy)
+		if (!_cfg.Usage.Active("go") || _usageBusy)
 		{
 			return;
 		}
@@ -910,22 +986,29 @@ public sealed class MainWindow : Window
 				base.Dispatcher.BeginInvoke((Action)delegate
 				{
 					_usageBusy = false;
+					if (_renderingPaused) return;
 					if (snap.Error != null)
 					{
 						OpenCodeUsage.Snapshot snapshot = _lastUsage ?? OpenCodeUsage.LoadCache();
 						if (snapshot != null)
 						{
 							ApplyUsage(snapshot, stale: true);
-							_usageHint.Text = snapshot.FetchedAt.ToString("HH:mm") + " · 缓存";
-							_usageHint.ToolTip = "这一轮没取到（" + snap.Error + "），显示的是上次成功的数据；点环重试";
+							if (_mode == "go")
+							{
+								_usageHint.Text = snapshot.FetchedAt.ToString("HH:mm") + " · 缓存";
+								_usageHint.ToolTip = "这一轮没取到（" + snap.Error + "），显示的是上次成功的数据；点环重试";
+							}
 						}
 						else
 						{
 							_ring5h.Set(0, default(DateTime), hasData: false);
 							_ringWeek.Set(0, default(DateTime), hasData: false);
 							_ringMonth.Set(0, default(DateTime), hasData: false);
-							_usageHint.Text = "取额度失败（点环重试）";
-							_usageHint.ToolTip = snap.Error;
+							if (_mode == "go")
+							{
+								_usageHint.Text = "取额度失败（点环重试）";
+								_usageHint.ToolTip = snap.Error;
+							}
 						}
 						Log.Write("usage: " + snap.Error);
 					}
@@ -946,7 +1029,7 @@ public sealed class MainWindow : Window
 		_ring5h.Set(snap.Rolling.Percent, snap.Rolling.ResetsAt, hasData: true, snap.Rolling.Ok);
 		_ringWeek.Set(snap.Weekly.Percent, snap.Weekly.ResetsAt, hasData: true, snap.Weekly.Ok);
 		_ringMonth.Set(snap.Monthly.Percent, snap.Monthly.ResetsAt, hasData: true, snap.Monthly.Ok);
-		if (!stale)
+		if (!stale && _mode == "go")
 		{
 			_usageHint.Text = snap.FetchedAt.ToString("HH:mm");
 			_usageHint.ToolTip = "OpenCode Go 订阅额度，点环重新拉取";
@@ -972,7 +1055,7 @@ public sealed class MainWindow : Window
 
 		foreach (string drive in _cfg.Drives)
 		{
-			AddMetric(_metricHost, drive, "drive:" + drive, Theme.Frozen(byte.MaxValue, 184, 196, 214));
+			AddMetric(_metricHost, drive, "drive:" + drive, Theme.Drive);
 		}
 	}
 	private void AddMetric(Panel host, string label, string key, Brush accent)
@@ -998,6 +1081,7 @@ public sealed class MainWindow : Window
 		nint handle = new WindowInteropHelper(this).Handle;
 		HwndSource.FromHwnd(handle)?.AddHook(WndProc);
 		_layer = new DesktopLayer(this, _cfg.DesktopLayer, _cfg.NoActivate);
+		_layer.PausedChanged += OnLayerPausedChanged;
 		_layer.Attach();
 		SyncWidthAndPlace();
 		SystemParameters.StaticPropertyChanged += OnSystemParamsChanged;
@@ -1013,7 +1097,7 @@ public sealed class MainWindow : Window
 			}
 		});
 		OleDrop.Install(handle, _dropTarget);
-		if (_cfg.Acrylic)
+		if (_acrylicActive)
 		{
 			Acrylic.TryApply(handle, -871297780);
 		}
@@ -1042,7 +1126,7 @@ public sealed class MainWindow : Window
 		_metrics = new MetricsEngine(_cfg.RefreshMs, _cfg.Drives);
 		_metrics.Suspended = delegate
 		{
-			return _layer != null && _layer.Covered;
+			return _renderingPaused;
 		};
 		_metrics.Sampled += OnSample;
 		_clockTimer = new DispatcherTimer
@@ -1051,7 +1135,7 @@ public sealed class MainWindow : Window
 		};
 		_clockTimer.Tick += delegate
 		{
-			if (SkipWhileCovered()) return;
+			if (_renderingPaused) return;
 			_clock.Text = DateTime.Now.ToString(_cfg.ClockSeconds > 0 ? "HH:mm:ss" : "HH:mm");
 		_clock.Visibility = (_cfg.ShowClock ? Visibility.Visible : Visibility.Collapsed);
 		};
@@ -1065,6 +1149,7 @@ public sealed class MainWindow : Window
 		};
 		_startupTimer.Tick += delegate
 		{
+			if (_renderingPaused) return;
 			ReloadStartup();
 		};
 		_startupTimer.Start();
@@ -1074,6 +1159,7 @@ public sealed class MainWindow : Window
 		};
 		_botTimer.Tick += delegate
 		{
+			if (_renderingPaused) return;
 			ScheduleProbe(0);
 		};
 		_botTimer.Start();
@@ -1090,7 +1176,10 @@ public sealed class MainWindow : Window
 
 		int hours = Math.Clamp(_cfg.Update.CheckHours, 1, 24 * 7);
 		_updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(hours) };
-		_updateTimer.Tick += delegate { _ = CheckUpdateAsync(false); };
+		_updateTimer.Tick += delegate
+		{
+			if (!_renderingPaused) _ = CheckUpdateAsync(false);
+		};
 		_updateTimer.Start();
 
 		// 启动 12 秒后再查，别和指标 / 额度抢启动那一下
@@ -1098,9 +1187,24 @@ public sealed class MainWindow : Window
 		_updateFirst.Tick += delegate
 		{
 			_updateFirst.Stop();
+			if (_renderingPaused) return;
 			_ = CheckUpdateAsync(false);
 		};
 		_updateFirst.Start();
+	}
+
+	private void StopUpdateTimers()
+	{
+		_updateFirst?.Stop();
+		_updateTimer?.Stop();
+		_updateFirst = null;
+		_updateTimer = null;
+	}
+
+	private void RestartUpdateTimers()
+	{
+		StopUpdateTimers();
+		StartUpdateTimer();
 	}
 
 	internal bool HasUpdate => _updateInfo != null && _updateInfo.HasUpdate;
@@ -1154,6 +1258,7 @@ public sealed class MainWindow : Window
 			return null;
 		}
 
+		if (_renderingPaused) return info;
 		_updateInfo = info;
 		if (_gearDot != null)
 		{
@@ -1203,7 +1308,7 @@ public sealed class MainWindow : Window
 		int rows = ((height >= 1150.0) ? 8 : ((height >= 880.0) ? 7 : ((height >= 800.0) ? 6 : ((height >= 720.0) ? 5 : 4))));
 		if (_startupScroll != null)
 		{
-			_startupScroll.MaxHeight = rows * 28;
+			_startupScroll.MaxHeight = rows * StartupRow.RowHeight;
 		}
 		Log.Write($"layout: 工作区高 {height:0} DIP → 开机启动 {rows} 行");
 		base.Dispatcher.BeginInvoke((Action)delegate
@@ -1227,7 +1332,7 @@ public sealed class MainWindow : Window
 				rows--;
 				if (_startupScroll != null)
 				{
-					_startupScroll.MaxHeight = rows * 28;
+					_startupScroll.MaxHeight = rows * StartupRow.RowHeight;
 				}
 				UpdateLayout();
 			}
@@ -1365,33 +1470,56 @@ public sealed class MainWindow : Window
 		_botTimer?.Stop();
 		_startupTimer?.Stop();
 		_usageTimer?.Stop();
+		StopUpdateTimers();
 		_metrics?.Dispose();
 		_layer?.Dispose();
 		_tray?.Dispose();
 		Application.Current?.Shutdown();
 	}
 
-	private DateTime _lastCoveredUi = DateTime.MinValue;
-
 	/// <summary>
-	/// 面板被全屏窗口完全盖住时跳过这批 UI 刷新（没人看得见，重绘全是白烧）。
-	/// 但仍保留 5 秒一次的兜底，万一遮挡判定出岔子，面板也不会看起来像死掉。
+	/// DesktopLayer 每 500ms 检测一次：被别的窗口完全遮挡 / 隐藏 / 最小化时进入暂停态。
+	/// 暂停期间不刷新任何 UI、不推进弹簧动画、不采样、不发网络请求；重新可见时立刻补一轮。
+	/// 只保留 DesktopLayer 自己的 500ms 可见性探测。
 	/// </summary>
-	private bool SkipWhileCovered()
+	private void OnLayerPausedChanged(bool paused)
 	{
-		if (_layer == null || !_layer.Covered) return false;
-		DateTime now = DateTime.UtcNow;
-		if ((now - _lastCoveredUi).TotalSeconds < 5.0) return true;
-		_lastCoveredUi = now;
-		return false;
+		if (_renderingPaused == paused) return;
+		_renderingPaused = paused;
+		Log.Write(paused
+			? "visibility: 被完全遮挡 / 隐藏 → 暂停渲染、动画与采集"
+			: "visibility: 重新可见 → 恢复渲染、动画与采集");
+
+		if (paused)
+		{
+			foreach (var row in _metricRows.Values) row.SuspendMotion();
+			return;
+		}
+
+		foreach (var row in _metricRows.Values) row.ResumeMotion();
+		_clock.Text = DateTime.Now.ToString(_cfg.ClockSeconds > 0 ? "HH:mm:ss" : "HH:mm");
+		ReloadStartup();
+		ScheduleProbe(0);
+		if (_cfg.Usage != null && _cfg.Usage.HasSources)
+		{
+			RefreshUsage();
+			RefreshBalance();
+			RefreshQianfan();
+			RefreshCodex();
+            ApplyQianfanBar(_lastQianfan);
+		}
+		if ((_cfg.Update == null || _cfg.Update.Enabled) && _updateTimer != null)
+		{
+			_ = CheckUpdateAsync(false);
+		}
 	}
 
 	private void OnSample(Sample s)
 	{
 		base.Dispatcher.BeginInvoke((Action)delegate
 		{
-			// 被全屏窗口盖住时基本停摆：分层窗口任何一次失效都要整窗重新合成
-			if (SkipWhileCovered()) return;
+			// 被全屏窗口盖住 / 隐藏时直接丢弃采样（暂停期间不产生任何 UI 更新）
+			if (_renderingPaused) return;
 			if (_metricRows.TryGetValue("cpu", out var value))
 			{
 				value.Set(s.Cpu, (s.Cpu >= 85.0) ? Theme.Warn : Theme.Text);
@@ -1512,6 +1640,7 @@ public sealed class MainWindow : Window
 		timer.Tick += delegate
 		{
 			timer.Stop();
+			if (_renderingPaused) return;
 			List<ServiceItem> items = _cfg.Services.ToList();
 			Task.Run(() => ServiceRunner.Probe(items)).ContinueWith(delegate(Task<bool[]> task)
 			{
@@ -1531,6 +1660,7 @@ public sealed class MainWindow : Window
 	/// <summary>按探测结果刷每一行服务的开关点。</summary>
 	private void ApplyServices(bool[] states)
 	{
+		if (_renderingPaused) return;
 		int running = 0;
 		for (int i = 0; i < _serviceRows.Count; i++)
 		{
@@ -1541,9 +1671,51 @@ public sealed class MainWindow : Window
 			}
 			_serviceRows[i].SetOn(on);
 		}
+		_serviceRunning = running;
+		_wiredRow?.SetOn(_wiredBlocked);
+		UpdateServiceDot();
+	}
+
+	private void UpdateServiceDot()
+	{
 		if (_servicesDot != null)
 		{
-			_servicesDot.Fill = (running > 0 ? Theme.Accent : Theme.DotOff);
+			_servicesDot.Fill = (_serviceRunning > 0 || _wiredBlocked) ? Theme.Accent : Theme.DotOff;
+		}
+	}
+
+	/// <summary>内置「屏蔽网线」开关：Block 禁用有线网卡，Unblock 恢复；首次由 UAC 授权一次。</summary>
+	private async void RequestWiredGuard(bool block)
+	{
+		if (_wiredBusy) return;
+		if (_wiredBlocked == block)
+		{
+			_hint.Text = block ? "网线已屏蔽；点 ■ 恢复网线" : "网线当前未被屏蔽";
+			return;
+		}
+
+		_wiredBusy = true;
+		_hint.Text = block ? "等待管理员授权，正在屏蔽网线…" : "等待管理员授权，正在恢复网线…";
+		try
+		{
+			var result = await WiredGuard.SetBlockedAsync(block);
+			if (result.Ok)
+			{
+				_wiredBlocked = block;
+				_wiredRow?.SetOn(_wiredBlocked);
+				UpdateServiceDot();
+			}
+			_hint.Text = result.Message;
+		}
+		catch (Exception ex)
+		{
+			Log.Ex(ex);
+			_hint.Text = "网线开关出错，请看日志";
+			Log.Write("wired-guard: unexpected error");
+		}
+		finally
+		{
+			_wiredBusy = false;
 		}
 	}
 
@@ -1558,6 +1730,16 @@ public sealed class MainWindow : Window
 		}
 		_servicesSection.Children.Clear();
 		_serviceRows.Clear();
+
+		_wiredRow = new ServiceRow("屏蔽网线", hasExtra: false, confirmStop: false)
+		{
+			Background = Brushes.Transparent,
+			ToolTip = "禁用物理有线网卡，让流量改走 WiFi。首次操作会弹管理员授权；点 ■ 立即恢复网线（再确认 UAC）。",
+		};
+		_wiredRow.SetOn(_wiredBlocked);
+		_wiredRow.StartClicked += delegate { RequestWiredGuard(true); };
+		_wiredRow.StopClicked += delegate { RequestWiredGuard(false); };
+		_servicesSection.Children.Add(_wiredRow);
 
 		for (int i = 0; i < _cfg.Services.Count; i++)
 		{
@@ -1591,7 +1773,7 @@ public sealed class MainWindow : Window
 		{
 			_servicesSection.Children.Add(new TextBlock
 			{
-				Text = "还没有服务。点右上角「+ 新增」添加一条（名字 + 启动命令 + 进程名）。",
+				Text = "还没有自定义服务。点右上角「+ 新增」添加一条；「屏蔽网线」是内置开关，不用配置。",
 				FontFamily = Theme.Ui,
 				FontSize = 9.5,
 				Foreground = Theme.Faint,
@@ -1611,9 +1793,9 @@ public sealed class MainWindow : Window
 			return;
 		}
 		_cfg.Services.Add(editor.Result);
-		_cfg.Save();
+		bool saved = _cfg.Save();
 		RebuildServiceRows();
-		_hint.Text = "已添加服务：" + editor.Result.Name;
+		_hint.Text = saved ? "已添加服务：" + editor.Result.Name : "已添加服务，但保存失败：" + _cfg.LastSaveError;
 	}
 
 	private void ShowServiceMenu(int index, ServiceRow row)
@@ -1643,9 +1825,9 @@ public sealed class MainWindow : Window
 			return;
 		}
 		_cfg.Services[index] = editor.Result;
-		_cfg.Save();
+		bool saved = _cfg.Save();
 		RebuildServiceRows();
-		_hint.Text = "已保存服务：" + editor.Result.Name;
+		_hint.Text = saved ? "已保存服务：" + editor.Result.Name : "修改未写入配置：" + _cfg.LastSaveError;
 	}
 
 	private void DeleteService(int index)
@@ -1661,9 +1843,9 @@ public sealed class MainWindow : Window
 			return;
 		}
 		_cfg.Services.RemoveAt(index);
-		_cfg.Save();
+		bool saved = _cfg.Save();
 		RebuildServiceRows();
-		_hint.Text = "已移除：" + item.Name;
+		_hint.Text = saved ? "已移除：" + item.Name : "已移除，但保存失败：" + _cfg.LastSaveError;
 	}
 
 
@@ -1712,7 +1894,7 @@ public sealed class MainWindow : Window
 		foreach (StartupItem item in list)
 		{
 			StartupItem captured = item;
-			StartupRow row = new StartupRow(item.Name, item.Source, item.Enabled);
+			StartupRow row = new StartupRow(item.Name, item.Source, item.Enabled, StartupNotes.Describe(item));
 			row.Toggled += delegate(bool enabled)
 			{
 				string text = StartupStore.SetEnabled(captured, enabled);
@@ -1720,10 +1902,13 @@ public sealed class MainWindow : Window
 				{
 					_hint.Text = "写入失败：" + text;
 					Log.Write("startup: 切换失败 " + captured.Name + " :: " + text);
+					// 行视觉已经先翻了，但磁盘/注册表还是旧状态。强制下次扫描重建，别让开关停在错误位置。
+					_startupSig = "";
 					ReloadStartup();
 				}
 				else
 				{
+					captured.Enabled = enabled;
 					_hint.Text = captured.Name + " 已" + (enabled ? "启用" : "禁用");
 				}
 			};
@@ -1816,11 +2001,12 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private void ShowStartupItemMenu(UIElement anchor, StartupItem item)
+	private void ShowStartupItemMenu(StartupRow row, StartupItem item)
 	{
-		new MiniMenu().Add(item.Enabled ? "禁用" : "启用", delegate
+		bool next = !row.Enabled;
+		new MiniMenu().Add(row.Enabled ? "禁用" : "启用", delegate
 		{
-			string text = StartupStore.SetEnabled(item, !item.Enabled);
+			string text = StartupStore.SetEnabled(item, next);
 			if (text != null)
 			{
 				_hint.Text = "写入失败：" + text;
@@ -1835,7 +2021,7 @@ public sealed class MainWindow : Window
 				ReloadStartup();
 			}
 		})
-			.Show(anchor);
+			.Show(row);
 	}
 
 	private void Launch(AppItem item)
@@ -1898,19 +2084,44 @@ public sealed class MainWindow : Window
 		window.ShowDialog();
 	}
 
-	/// <summary>把设置窗口里的草稿应用到运行中的面板。</summary>
-	internal void ApplySettings(Config draft, bool save = true)
+	/// <summary>最近一次设置保存失败的原因；成功为空串。</summary>
+	internal string LastSettingsError { get; private set; } = "";
+
+	/// <summary>设置里点皮肤卡片时的即时预览；不写配置、不重建面板。</summary>
+	internal void PreviewSkin(string themeId)
 	{
+		Theme.Apply(themeId);
+		// 只换颜色/字体/圆角，磁贴实例仍在树上：别在这里重建 AppPanel（会丢滚动位置并重新抓 favicon）。
+		SyncWidthAndPlace(reloadApps: false);
+	}
+
+	/// <summary>把设置窗口里的草稿应用到运行中的面板。</summary>
+	internal bool ApplySettings(Config draft, bool save = true)
+	{
+		string nextTheme = Theme.Normalize(draft.Theme);
+		// 先尝试落盘：写不进去就不要假装保存成功，更不要把半套内存状态应用出去。
+		if (save && !draft.Save())
+		{
+			LastSettingsError = draft.LastSaveError;
+			_hint.Text = "保存失败：" + LastSettingsError;
+			Log.Write("settings: 保存失败 :: " + LastSettingsError);
+			return false;
+		}
+		LastSettingsError = "";
+
 		bool drivesChanged = !(_cfg.Drives ?? new List<string>()).SequenceEqual(draft.Drives ?? new List<string>());
 		bool refreshChanged = _cfg.RefreshMs != draft.RefreshMs;
-		bool themeChanged = !string.Equals(_cfg.Theme, draft.Theme, StringComparison.OrdinalIgnoreCase);
+		bool themeChanged = !string.Equals(_cfg.Theme, nextTheme, StringComparison.OrdinalIgnoreCase);
 		bool layerChanged = _cfg.DesktopLayer != draft.DesktopLayer;
 		bool acrylicChanged = _cfg.Acrylic != draft.Acrylic;
 		bool noActivateChanged = _cfg.NoActivate != draft.NoActivate;
+		UpdateCfg nextUpdate = draft.Update ?? new UpdateCfg();
+		UpdateCfg oldUpdate = _cfg.Update ?? new UpdateCfg();
+		bool updateChanged = oldUpdate.Enabled != nextUpdate.Enabled || oldUpdate.CheckHours != nextUpdate.CheckHours;
 
 		_cfg.Width = draft.Width;
 		_cfg.RefreshMs = draft.RefreshMs;
-		_cfg.Theme = draft.Theme;
+		_cfg.Theme = nextTheme;
 		_cfg.Acrylic = draft.Acrylic;
 		_cfg.ShowClock = draft.ShowClock;
 		_cfg.ClockSeconds = draft.ClockSeconds;
@@ -1920,7 +2131,11 @@ public sealed class MainWindow : Window
 		_cfg.Launcher = draft.Launcher;
 		_cfg.Services = draft.Services;
 		_cfg.Usage = draft.Usage;
-		if (save) _cfg.Save();
+		_cfg.Update = nextUpdate;
+		if (themeChanged || _cfg.Theme != Theme.CurrentId)
+		{
+			Theme.Apply(_cfg.Theme);
+		}
 
 		// 盘符变了：先重建行，再按新盘重建引擎
 		if (drivesChanged)
@@ -1935,6 +2150,10 @@ public sealed class MainWindow : Window
 			{
 				var next = new MetricsEngine(_cfg.RefreshMs, _cfg.Drives);
 				next.Sampled += OnSample;
+				next.Suspended = delegate
+				{
+					return _renderingPaused;
+				};
 				var old = _metrics;
 				_metrics = next;
 				old?.Dispose();
@@ -1943,15 +2162,16 @@ public sealed class MainWindow : Window
 		}
 
 		// 额度区：显隐 + 定时器 + 默认视图
-		_mode = (string.IsNullOrWhiteSpace(_cfg.Usage.Mode) ? "go" : _cfg.Usage.Mode.Trim().ToLowerInvariant());
+		_mode = _cfg.Usage.Resolve(_cfg.Usage.Mode);
 		if (_usageSection != null)
-			_usageSection.Visibility = (_cfg.Usage.Enabled ? Visibility.Visible : Visibility.Collapsed);
-		if (_cfg.Usage.Enabled)
+			_usageSection.Visibility = (_cfg.Usage.HasSources ? Visibility.Visible : Visibility.Collapsed);
+		if (_cfg.Usage.HasSources)
 		{
 			if (_usageTimer != null && !_usageTimer.IsEnabled) _usageTimer.Start();
 			ShowUsageBody(false);
 			RefreshUsage();
 			RefreshBalance();
+			RefreshQianfan();
 		}
 		else
 		{
@@ -1967,12 +2187,15 @@ public sealed class MainWindow : Window
 
 		RebuildServiceRows();
 		ReloadStartup();
+		if (updateChanged) RestartUpdateTimers();
 		SyncWidthAndPlace();
 
-		if (themeChanged || layerChanged || acrylicChanged || noActivateChanged)
-			_hint.Text = "已保存；主题 / 桌面层 / 亚克力 / 不抢焦点需重启面板";
+		bool acrylicPending = _cfg.Acrylic && !_acrylicActive && !Theme.IsClaude;
+		if (layerChanged || acrylicChanged || noActivateChanged || acrylicPending)
+			_hint.Text = "已保存；桌面层 / 亚克力 / 不抢焦点需重启面板";
 		else
 			_hint.Text = "设置已保存";
+		return true;
 	}
 
 	/// <summary>量一下内容的自然宽度（DIP）：窗口比它窄就会截字。</summary>
@@ -1994,7 +2217,7 @@ public sealed class MainWindow : Window
 	/// 设宽度 → 贴边 → 如果内容仍比窗口宽就加宽（最多两轮，防振荡）。
 	/// 适配的核心：窗口宽度必须 ≥ 内容自然宽度，否则右侧数字会被截掉。
 	/// </summary>
-	internal void SyncWidthAndPlace()
+	internal void SyncWidthAndPlace(bool reloadApps = true)
 	{
 		int target = Math.Clamp(_cfg.Width, 220, 600);
 		Height = Math.Max(400, SystemParameters.WorkArea.Height);
@@ -2034,7 +2257,7 @@ public sealed class MainWindow : Window
 			Log.Ex(ex);
 		}
 
-		_appPanel?.Reload();
+		if (reloadApps) _appPanel?.Reload();
 		ApplyResponsiveLayout();
 	}
 	internal void ReloadFromConfig()
@@ -2060,9 +2283,9 @@ public sealed class MainWindow : Window
 			return;
 		}
 		_cfg.Width = width;
-		_cfg.Save();
+		bool saved = _cfg.Save();
 		SyncWidthAndPlace();
-		_hint.Text = "面板宽度：" + width;
+		_hint.Text = saved ? "面板宽度：" + width : "宽度已临时改变，但保存失败：" + _cfg.LastSaveError;
 	}
 
 	internal void ReloadStartupItems()

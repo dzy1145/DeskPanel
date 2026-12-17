@@ -4,6 +4,8 @@ Windows 桌面右侧的常驻侧栏：硬件监控、常用软件、服务开关
 
 Windows 10/11 x64 · WPF / .NET 8 · MIT · [变更记录](CHANGELOG.md)
 
+三套可切换的皮肤：**墨夜**（原来的深色半透明）、**纯黑**（同一套冷色、不透明）、**Claude**（暖纸底、衬线字、陶土色与更柔和的动效）。
+
 ![DeskPanel：贴在桌面右侧的侧栏](docs/screenshot.png)
 
 面板右上角的齿轮（或托盘菜单「设置…」）打开可视化设置：
@@ -14,18 +16,32 @@ Windows 10/11 x64 · WPF / .NET 8 · MIT · [变更记录](CHANGELOG.md)
 
 | 模块 | 说明 |
 |---|---|
-| **硬件监控** | CPU 占用（PDH）、GPU 3D 引擎占用（PDH）、内存占用、指定盘符占用（含总容量）、CPU 温度（PDH `\Thermal Zone Information(*)\Temperature`，ACPI 热区，无需管理员）、GPU 温度与功耗（NVIDIA NVML，用户态 `nvml.dll`，无需管理员）。数值条带弹簧动画（`Omega=17/Zeta=0.58`），>75℃ 琥珀、>85℃ 红。 |
+| **硬件监控** | CPU 占用（PDH）、GPU 3D 引擎占用（PDH）、内存占用、指定盘符占用（含总容量）、CPU 温度（PDH `\Thermal Zone Information(*)\Temperature`，ACPI 热区，无需管理员）、GPU 温度与功耗（NVIDIA NVML，用户态 `nvml.dll`，无需管理员）。数值条带弹簧动画（墨夜 `Omega=17/Zeta=0.58`，Claude 更慢更软），>75℃ 琥珀、>85℃ 红。 |
 | **常用软件** | 磁贴网格，点一下启动；支持从资源管理器 / 桌面拖 `exe` / `lnk` / 文件夹 / 网址进来添加；右键可编辑、删除、在资源管理器中显示；图标优先取 exe 内嵌图标（`ExtractIconEx`），退回 shell 图标，网址用 favicon；超出可视行数时内部滚轮滚动，不显示滚动条。 |
-| **服务启动器** | 完全由 config 的 `Services` 数组驱动（名字 + 启动命令 + 进程名 + 可选 `StopMatch`）。点标题右侧 `+ 新增` 直接在界面里添加（命令 / 参数 / 工作目录 / 进程名都有表单），右键条目可编辑 / 删除。每行显示运行中指示灯，点 `▶` 启动、点 `■` 停止。 |
-| **开机启动项** | 三类来源一起读：HKCU / HKLM 的 Run、用户启动文件夹、**打包应用（Microsoft Store / MSIX）的启动任务**（Codex、AMD Radeon、ControlCenter 这类在任务管理器里标「应用」的项）。按名字混排，开关直接改系统真实状态（`StartupApproved` / 任务 `State`），不删除任何东西；支持「+ 新增」、右键禁用 / 启用 / 移除 / 打开位置；列表内部滚动，不显示滚动条。 |
-| **额度区**（可选，默认关闭） | 点「额度」可在两种视图间切换，带淡出 / 上浮动画：<br>a) OpenCode Go 订阅额度：5 小时 / 本周 / 本月三环，显示已用百分比与重置倒计时；<br>b) DeepSeek 官方余额：`GET https://api.deepseek.com/user/balance`，显示总余额 + 赠金 / 充值明细，≤5 元转琥珀色。<br>需要配 key 才能取数；`Enabled=false` 时整块隐藏，也不发网络请求。 |
+| **服务启动器** | 自定义服务由 config 的 `Services` 数组驱动（名字 + 启动命令 + 进程名 + 可选 `StopMatch`）；另有第一条内置「屏蔽网线」，不走 config。点标题右侧 `+ 新增` 直接在界面里添加（命令 / 参数 / 工作目录 / 进程名都有表单），右键自定义条目可编辑 / 删除。每行显示运行中指示灯，点 `▶` 启动、点 `■` 停止。 |
+| **屏蔽网线（内置）** | 服务区第一条固定显示「屏蔽网线」，不需要在 config 里配置。点 `▶` 只禁用真实的物理有线网卡（802.3），Windows 改用已连接的 WiFi；**点一次 `■` 立即恢复**本功能禁用的网卡（UAC 本身是确认，不再需要二次点击）。首次操作会弹系统 UAC 管理员授权，拒绝就不改动；不碰 Wi-Fi / VPN / WAN Miniport，恢复按状态文件里记录的 InterfaceGuid 精确启用。状态文件 `%LOCALAPPDATA%\DeskPanel\wired-guard.json`，日志 `wired-guard.log`，脚本是随应用发布的 `Scripts/WiredGuard.ps1`（纯 ASCII，兼容 PowerShell 5.1）。 |
+| **开机启动项** | 鼠标悬停名称可查看中文用途备注。三类来源一起读：HKCU / HKLM 的 Run、用户启动文件夹、**打包应用（Microsoft Store / MSIX）的启动任务**（Codex、AMD Radeon、ControlCenter 这类在任务管理器里标「应用」的项）。按名字混排，开关直接改系统真实状态（`StartupApproved` / 任务 `State`），不删除任何东西；支持「+ 新增」、右键禁用 / 启用 / 移除 / 打开位置；列表内部滚动，不显示滚动条。 |
+| **额度区**（可选，默认关闭） | 在设置中单独开关四个来源，点「额度」只切换已开启的来源。全部关闭时隐藏额度区，带淡出 / 上浮动画：<br>Codex：5 小时 / 周双环，选为默认视图时启动即读取本地会话，之后每分钟刷新，时间为记录时间；<br>a) OpenCode Go 订阅额度：5 小时 / 本周 / 本月三环，显示已用百分比与重置倒计时；<br>b) DeepSeek 官方余额：`GET https://api.deepseek.com/user/balance`，显示总余额 + 赠金 / 充值明细，≤5 元转琥珀色；<br>c) 百度千帆 Token Plan 积分：套餐余量、重置时间与剩余时间条。<br>需要配 key 或登录抓取才能取数；`Enabled=false` 时整块隐藏，也不发网络请求。 |
 | **自适应布局** | 宽度取「配置宽度」与「内容最小宽度」的较大者，且 ≤ 工作区 30%（右侧数字不会被截）；按工作区高度决定密度；装不下先减行、再整体等比缩小（最低 0.75），保证底部额度不被裁。插拔显示器 / 改缩放 / 虚拟显示器（远程桌面等）切换时自动重新贴边——用物理像素 +「鼠标所在屏」选屏，不依赖 WPF 的 DIP 工作区。 |
-| **额度** | 三种视图循环切换：OpenCode Go 三环、DeepSeek 官方余额、**百度千帆 Token Plan 积分**（套餐余量进度条 + 百分比 + 剩余/总量积分）。千帆余量走控制台接口：设置里点「登录并抓取」会弹出浏览器，登录一次即可自动捕获，登录状态会记住。 |
+| **额度** | 关闭单个来源后停止刷新并隐藏对应配置，保留已有凭据。可选来源：Codex（本地会话最近记录的 5 小时和周已用比例，过期显示 --）、OpenCode Go 三环、DeepSeek 官方余额、**百度千帆 Token Plan 积分**（套餐余量进度条 + 百分比 + 剩余/总量积分）。千帆余量走控制台接口：设置里点「登录并抓取」会弹出浏览器，登录一次即可自动捕获，登录状态会记住。 |
 | **自动检测更新** | 启动后与每隔几小时（默认 6）查 GitHub Release；有新版时齿轮上出现小圆点、托盘显示「有新版 · 去下载」。设置 → 关于里可开关与手动检查。只做检测和跳转，不自动替换程序。 |
-| **可视化设置** | 面板右上角齿轮或托盘「设置…」打开：左侧分区导航 + 卡片式表单，改动点「保存」才落盘。外观（宽度 / 主题 / 时钟 / 桌面层 / 亚克力 / 不抢焦点）、监控（刷新间隔、要显示的磁盘）、常用（列数 / 可见行数）、服务（列表增删改）、额度（开关 / 视图 / 两个 key，默认掩码可点「显示」）、关于（版本、开机自启、打开配置与日志）。 |
+| **不可见就停摆** | 被全屏应用或任何窗口完全盖住（4×8 采样点全被挡住；独占全屏由 `SHQueryUserNotificationState` 兜底）、窗口隐藏、最小化或 DWM cloaked 时，暂停所有周期 UI 更新、时钟、开启项扫描、服务探测、额度轮询、更新检查、PDH/NVML/磁盘采样和弹簧动画；只保留 500ms 可见性探测。重新可见后立即补时钟 / 服务 / 额度 / 更新，指标先预热一轮 PDH 再恢复，弹簧接着走。 |
+| **可视化设置** | 面板右上角齿轮或托盘「设置…」打开：左侧分区导航 + 卡片式表单，改动点「保存」才落盘。外观（皮肤选择器 / 宽度 / 时钟 / 桌面层 / 亚克力 / 不抢焦点）、监控（刷新间隔、要显示的磁盘）、常用（列数 / 可见行数）、服务（列表增删改）、额度（开关 / 视图 / 两个 key，默认掩码可点「显示」）、关于（版本、开机自启、打开配置与日志）。 |
 | **其它** | 托盘右键菜单：设置…、开机自启（勾选）、面板宽度（260/300/340/380 DIP）、刷新启动项、重新载入配置（不重启进程）、打开配置文件 / 配置目录、退出。时钟、`Win+D` 后自动浮到桌面层、无边框圆角。配置存 `%LOCALAPPDATA%\DeskPanel\config.json`，日志 `app.log`。 |
 
 ## 安装与使用
+
+### 皮肤
+
+设置 → 外观顶部有三张皮肤卡片，**点一下立即预览**（面板与设置窗口一起换，不用重启）；点「取消」或关窗会退回原皮肤，点「保存」才写入 `config.json`。显示为不透明暖纸的 Claude 皮肤会跳过系统亚克力。
+
+| `Theme` | 皮肤 | 观感 |
+|---|---|---|
+| `ink`（默认） | 墨夜 | 深色半透明、薄荷 / 淡紫点缀；按钮 9px 圆角，干脆的 100–260ms 短动效与偏硬的弹簧。 |
+| `solid` | 纯黑 | 墨夜同一套配色和字体，但不透明纯底。 |
+| `claude` | Claude | 对齐 Anthropic editorial 六色：主背景 `#EFEAE0`（flat，无纹理 / 渐变）、浅卡片 `#E5DFD2`、强调黑 `#1A1A1A`、标志橙 `#CD6F47`、鼠尾草 `#BDCEC0` / 深鼠尾草 `#6B8A6F`；**标题和数字用粗体衬线**（Georgia + Noto Serif SC），**界面标签 / 按钮 / 说明用无衬线**（Segoe UI Variable + 微软雅黑），小标签 / 路径 / tag 用等宽；主按钮用强调黑 + 纸白字，橙色只给关键词 / 进度 / 开关；克制的小圆角（按钮 10、输入框 11、卡片 16、对话框 20；不把分段控件做成大椭圆）；主面板外边距 20 / 18 / 18 / 14 DIP，区块分隔 17，指标 11.5 无衬线标签 + 23 半粗衬线数值；更慢的四次缓动、更软更慢的弹簧。 |
+
+字体都用系统已安装的字体（Georgia、Noto Serif SC、Segoe UI Variable、Microsoft YaHei UI，SimSun 兜底），不打包商业字体；系统没有 Noto Serif SC 时会自动回退到宋体。切换皮肤会同步刷新已打开窗口里的颜色、字体（含衬线 / 无衬线角色）、字重、圆角与自绘控件。应用图标优先取 .url 里 IconFile 指定的最大尺寸 ICO；不透明的「深色方底 + 圆形徽记」图标会自动裁成抗锯齿圆形徽记，避免在暖纸背景上露出黑方框。
 
 ### 下载即用
 
@@ -58,7 +74,7 @@ dotnet publish src/DeskPanel/DeskPanel.csproj -c Release -r win-x64 `
 
 ## 配置
 
-配置文件：`%LOCALAPPDATA%\DeskPanel\config.json`，首次启动自动生成。**绝大多数选项可以直接在「设置」里改**，下面的 JSON 是同一份配置的对照说明。手工修改后，在托盘菜单点「重新载入配置」可即时生效：常用磁贴（含列数/可见行数）、服务、额度开关与视图、宽度、刷新间隔、监控盘符。只有主题、亚克力、贴桌面层、点击不抢焦点需要重启面板。
+配置文件：`%LOCALAPPDATA%\DeskPanel\config.json`，首次启动自动生成。**绝大多数选项可以直接在「设置」里改**，下面的 JSON 是同一份配置的对照说明。手工修改后，在托盘菜单点「重新载入配置」可即时生效：皮肤、常用磁贴（含列数/可见行数）、服务、额度开关与视图、宽度、刷新间隔、监控盘符、自动更新设置。只有亚克力、贴桌面层、点击不抢焦点需要重启面板。
 
 ```json
 {
@@ -93,7 +109,8 @@ dotnet publish src/DeskPanel/DeskPanel.csproj -c Release -r win-x64 `
     "Mode": "go",
     "OpenCodeKey": "",
     "DeepSeekKey": ""
-  }
+  },
+  "Update": { "Enabled": true, "CheckHours": 6 }
 }
 ```
 
@@ -101,7 +118,7 @@ dotnet publish src/DeskPanel/DeskPanel.csproj -c Release -r win-x64 `
 |---|---|
 | `Width` | 面板目标宽度（DIP），默认 `300`；实际宽度 = max(此值, 内容最小宽度)，且不超过工作区的 30%。 |
 | `RefreshMs` | 硬件指标刷新间隔（毫秒），默认 `1000`。 |
-| `Theme` | 主题，默认 `ink`（深色半透明）；`solid` 为纯色。 |
+| `Theme` | 皮肤 id，默认 `ink`（墨夜，深色半透明）；可选 `solid`（纯黑不透明）、`claude`（暖纸衬线）。 |
 | `Acrylic` | 亚克力毛玻璃开关，默认 `false`；分层窗口不吃该效果，实际观感由半透明背景决定。 |
 | `ShowClock` | 是否显示时钟，默认 `true`。 |
 | `ClockSeconds` | 时钟是否带秒，默认 `0`（只显示 `HH:mm`），取值 0–59。 |
@@ -125,9 +142,13 @@ dotnet publish src/DeskPanel/DeskPanel.csproj -c Release -r win-x64 `
 | `Services[].StopMatch` | 可选，停止时按命令行关键字匹配，用于区分同名进程。 |
 | `Usage` | 额度区配置：开关、视图与两个 key。 |
 | `Usage.Enabled` | 是否开启额度区，默认 `false`；关闭时整块隐藏且不联网。 |
-| `Usage.Mode` | 额度视图，默认 `go`（OpenCode Go 三环）；`deepseek` 为 DeepSeek 余额。 |
+| `Usage.Mode` | 额度视图，默认 `go`（OpenCode Go 三环）；可选 `deepseek`（DeepSeek 余额）、`qianfan`（千帆积分）。 |
 | `Usage.OpenCodeKey` | OpenCode Go 的 key；留空则读环境变量 `OPENCODE_GO_API_KEY`。 |
 | `Usage.DeepSeekKey` | DeepSeek 的 key；留空则读环境变量 `DEEPSEEK_API_KEY`。 |
+| `Usage.QianfanCurl` | 设置 → 额度里「登录并抓取」得到的千帆余量请求（含 Cookie，只存本机）。 |
+| `Update` | 自动检测更新设置。 |
+| `Update.Enabled` | 是否在启动后和每隔几小时查一次 GitHub Release，默认 `true`。 |
+| `Update.CheckHours` | 检测间隔（小时），默认 6。 |
 
 config 里的 key 优先于环境变量。`Usage.Enabled=false` 时不会发出任何额度相关请求。
 
@@ -155,7 +176,7 @@ CPU 温度读的是 ACPI 热区（PDH `\Thermal Zone Information(*)\Temperature`
 
 ## 隐私
 
-- 默认不联网。只有明确开启额度区（`Usage.Enabled=true`）时才会请求 OpenCode Go / DeepSeek 的接口。
+- 默认只访问 GitHub Release 检查更新（可在设置 → 关于关闭或调整间隔）；只有明确开启额度区（`Usage.Enabled=true`）时才会请求 OpenCode Go / DeepSeek / 千帆的接口。
 - 不收集、不上传任何数据；没有统计、没有崩溃上报。
 - 配置与日志只在本机：`%LOCALAPPDATA%\DeskPanel\config.json`、`%LOCALAPPDATA%\DeskPanel\app.log`。
 - API key 只从本机 config 或环境变量读取。

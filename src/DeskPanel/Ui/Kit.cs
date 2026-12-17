@@ -28,7 +28,7 @@ internal static class Kit
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             CaretBrush = Theme.Text,
-            SelectionBrush = Theme.Frozen(0x66, 0x7A, 0xF0, 0xD8),
+            SelectionBrush = Theme.TextSelection,
             Padding = new Thickness(10, 7, 10, 7),
             AcceptsReturn = multiline,
             TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
@@ -44,18 +44,18 @@ internal static class Kit
             Background = Theme.Field,
             BorderBrush = Theme.HairStrong,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(9),
             Child = box,
         };
-        box.GotKeyboardFocus += (_, _) => wrap.BorderBrush = Theme.Frozen(0x55, 0x7A, 0xF0, 0xD8);
+        wrap.WithRadius(CornerRole.Field);
+        box.GotKeyboardFocus += (_, _) => wrap.BorderBrush = Theme.FocusRing;
         box.LostKeyboardFocus += (_, _) => wrap.BorderBrush = Theme.HairStrong;
         return wrap;
     }
 
     public static Border Button(string text, bool primary, Action onClick)
     {
-        var fg = primary ? Theme.Frozen(0xFF, 0x0A, 0x0A, 0x0C) : Theme.Text;
-        var bg = primary ? Theme.Text : Brushes.Transparent;
+        var fg = primary ? Theme.PrimaryFg : Theme.Text;
+        var bg = primary ? Theme.PrimaryBg : Brushes.Transparent;
 
         var label = new TextBlock
         {
@@ -70,7 +70,6 @@ internal static class Kit
 
         var btn = new Border
         {
-            CornerRadius = new CornerRadius(9),
             Padding = new Thickness(16, 8, 16, 8),
             Background = bg,
             BorderBrush = primary ? Brushes.Transparent : Theme.HairStrong,
@@ -80,6 +79,7 @@ internal static class Kit
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new ScaleTransform(1, 1),
         };
+        btn.WithRadius(CornerRole.Button);
 
         btn.MouseEnter += (_, _) => btn.Opacity = primary ? 0.92 : 1;
         btn.MouseLeave += (_, _) => { btn.Opacity = 1; Scale(btn, 1); };
@@ -102,12 +102,12 @@ internal static class Kit
     {
         var btn = new Border
         {
-            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 5, 10, 5),
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
             Child = new TextBlock { Text = text, FontFamily = Theme.Ui, FontSize = 11.5, Foreground = Theme.Dim },
         };
+        btn.WithRadius(CornerRole.Ghost);
         btn.MouseEnter += (_, _) => btn.Background = Theme.Hover;
         btn.MouseLeave += (_, _) => btn.Background = Brushes.Transparent;
         btn.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
@@ -133,7 +133,6 @@ internal static class Kit
         {
             Padding = new Thickness(8, 3, 8, 3),
             Margin = new Thickness(0, 0, 6, 0),
-            CornerRadius = new CornerRadius(7),
             Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -147,6 +146,7 @@ internal static class Kit
                 VerticalAlignment = VerticalAlignment.Center,
             },
         };
+        reveal.WithRadius(CornerRole.MiniButton);
         bool shown = false;
         reveal.MouseEnter += (_, _) => reveal.Background = Theme.Hover;
         reveal.MouseLeave += (_, _) => reveal.Background = Brushes.Transparent;
@@ -168,11 +168,13 @@ internal static class Kit
             Background = Theme.Field,
             BorderBrush = Theme.HairStrong,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(9),
-            MinWidth = 210,
+            // 固定宽度，别让 Auto 列把左边的说明挤成三四行；322 也刚好容得下 70 来个圆点。
+            Width = 320,
+            HorizontalAlignment = HorizontalAlignment.Right,
             Child = inner,
         };
-        box.GotKeyboardFocus += (_, _) => wrap.BorderBrush = Theme.Frozen(0x55, 0x7A, 0xF0, 0xD8);
+        wrap.WithRadius(CornerRole.Field);
+        box.GotKeyboardFocus += (_, _) => wrap.BorderBrush = Theme.FocusRing;
         box.LostKeyboardFocus += (_, _) => wrap.BorderBrush = Theme.HairStrong;
         return (wrap, box);
     }

@@ -127,6 +127,18 @@ internal sealed class MetricRow : Grid
     private readonly TextBlock _label;
     private readonly TextBlock _meta;
     private readonly Bar _bar;
+    private string _standardLabel;
+    private string _capacity;
+
+    public void Capacity(string standardLabel, double used, double total)
+    {
+        _standardLabel = standardLabel;
+        _capacity = total <= 0 ? "" : total >= 1024
+            ? $"{used / 1024:0.##} / {total / 1024:0.##} TB"
+            : $"{used:0.#} / {total:0.#} GB";
+        if (!Theme.IsPaper) SetLabel(standardLabel);
+        else SetMeta(_capacity);
+    }
 
     public MetricRow(string name, Brush accent, Brush valueBrush = null)
     {
@@ -170,11 +182,14 @@ internal sealed class MetricRow : Grid
             VerticalAlignment = VerticalAlignment.Bottom,
         };
 
-        var labelBox = new StackPanel
+        var labelBox = new Grid
         {
-            Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Bottom,
         };
+        labelBox.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        labelBox.ColumnDefinitions.Add(new ColumnDefinition());
+        _meta.TextTrimming = TextTrimming.CharacterEllipsis;
+        SetColumn(_meta, 1);
         labelBox.Children.Add(_label);
         labelBox.Children.Add(_meta);
 
@@ -192,9 +207,37 @@ internal sealed class MetricRow : Grid
             VerticalAlignment = VerticalAlignment.Top,
         };
 
+        var suffix = new TextBlock { Text = "%", FontSize = 12, FontFamily = Theme.Ui,
+            Foreground = Theme.Faint, VerticalAlignment = VerticalAlignment.Center };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SetColumn(suffix, 2);
+        head.Children.Add(suffix);
+        this.PaperLayout(on =>
+        {
+            Margin = new Thickness(0, 0, 0, Theme.IsClaude ? 11 : on ? 9 : 16);
+            _label.MinWidth = on ? 49 : 0;
+            _label.FontSize = Theme.IsClaude ? 13 : on ? 12.5 : 11.5;
+            _label.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+            _label.Foreground = on ? Theme.Text : Theme.Dim;
+            _meta.FontSize = Theme.IsClaude ? 12 : on ? 11.6 : 10.5;
+            _bar.Height = Theme.IsClaude ? 4 : on ? 3 : 2;
+            _bar.Margin = new Thickness(0, on ? 2 : 8, 0, 0);
+            _bar.Accent = Theme.IsClaude ? Theme.Accent : on && name == "GPU" ? Brushes.Peru :
+                on && name == "内存" ? Theme.Purple : accent ?? Theme.Text;
+            _value.FontSize = Theme.IsClaude ? 19 : on ? 20.5 : 23;
+            _value.Margin = new Thickness(0, 0, on ? 3 : 0, 0);
+            suffix.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (_value.Text != "--") _value.Text = _value.Text.TrimEnd('%') + (on ? "" : "%");
+            if (_standardLabel != null)
+            {
+                SetLabel(on ? name : _standardLabel);
+                SetMeta(on ? _capacity : "");
+            }
+        });
+
         _bar.Animated += v =>
         {
-            string text = $"{v:0}%";
+            string text = Theme.IsPaper ? $"{v:0}" : $"{v:0}%";
             if (_value.Text != text) _value.Text = text;
         };
 
@@ -259,6 +302,7 @@ internal sealed class ServiceRow : Grid
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        label.PaperLayout(on => label.FontSize = on ? 12.5 : 13);
         Grid.SetColumn(label, 1);
         Children.Add(label);
 
@@ -351,7 +395,7 @@ internal sealed class ServiceRow : Grid
 internal sealed class StartupRow : Grid
 {
     /// <summary>启动项行高；滚动视口也按它算（旧代码散落多处 28）。</summary>
-    public const double RowHeight = 30.0;
+    public static double RowHeight => Theme.IsPaper ? 32 : 30;
 
     private readonly Border _track;
     private readonly Border _thumb;
@@ -427,6 +471,16 @@ internal sealed class StartupRow : Grid
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 0, 2, 0),
         };
+        this.PaperLayout(on =>
+        {
+            Height = RowHeight;
+            ColumnDefinitions[1].Width = new GridLength(on ? 46 : 30);
+            ColumnDefinitions[2].Width = new GridLength(on ? 44 : 36);
+            tag.FontSize = on ? 11 : 9.5;
+            _track.Width = on ? 32 : 30;
+            _track.Height = on ? 18 : 17;
+            _label.Opacity = Enabled ? 1 : on ? 0.65 : 0.45;
+        });
         _track.Child = _thumb;
         _track.MouseLeftButtonUp += (_, e) => { e.Handled = true; Flip(); };
 
@@ -446,7 +500,7 @@ internal sealed class StartupRow : Grid
         _track.BorderBrush = Enabled ? Brushes.Transparent : Theme.HairStrong;
         _thumb.Background = Enabled ? Theme.OnAccent : Theme.Dim;
         _thumb.HorizontalAlignment = Enabled ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        _label.Opacity = Enabled ? 1 : 0.45;
+        _label.Opacity = Enabled ? 1 : Theme.IsPaper ? 0.65 : 0.45;
         Toggled?.Invoke(Enabled);
     }
 }
@@ -469,6 +523,12 @@ internal sealed class Pill : Border
             FontSize = 10.5,
             Foreground = accent,
         };
+        this.PaperLayout(on =>
+        {
+            BorderThickness = new Thickness(on ? 0 : 1);
+            Padding = on ? new Thickness(8, 3, 0, 3) : new Thickness(10, 3.5, 10, 3.5);
+            ((TextBlock)Child).FontSize = on ? 12 : 10.5;
+        });
         MouseEnter += (_, _) => Background = Theme.Hover;
         MouseLeave += (_, _) => Background = Brushes.Transparent;
         MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };

@@ -32,16 +32,40 @@ internal enum CornerRole
 /// 换肤时原地改 Color，已经建好的控件、画刷、画笔会一起刷新，不必重建窗口。
 /// 字体、圆角、缓动和弹簧参数由 SkinSpec 提供；字体和已标记的圆角由 RefreshTree 回写。
 ///
-/// 目前有三套皮肤：
+/// 目前有四套皮肤：
 /// - ink    墨夜：原来的深色半透明、薄荷点缀、利落短动效；
-/// - solid  纯黑：同样的墨夜配色，但不透明；
+/// - glass  亚克力：可调透明度与系统模糊；
+/// - dusk   暮色：象牙底与衬线字；
 /// - claude 纸页：Anthropic Claude 的编辑纸感——暖纸底、衬线字、陶土色、更软更慢的动效。
 /// </summary>
 internal static class Theme
 {
     public const string Ink = "ink";
-    public const string Solid = "solid";
+    public const string Glass = "glass";
     public const string Claude = "claude";
+    public const string Dusk = "dusk";
+    // 优先使用本机已安装的衬线字体，四个排版角色各持有独立实例。
+    public const string ClaudeFont = "Anthropic Serif, Tiempos Text, Georgia, Noto Serif SC, Source Han Serif SC, SimSun, Segoe UI Symbol";
+    public static bool IsPaper => OpaquePaper(CurrentId);
+    public const string DuskFont = "Noto Serif SC, Georgia, SimSun, Segoe UI Symbol";
+    public static bool IsDusk => CurrentId == Dusk;
+    public static bool OpaquePaper(string id) => id is Claude or Dusk;
+
+    // 布局随控件存活，切换和取消预览都复用原控件，不订阅全局事件。
+    private static readonly DependencyProperty PaperLayoutProperty =
+        DependencyProperty.RegisterAttached("PaperLayout", typeof(Action<bool>), typeof(Theme));
+
+    public static void PaperLayout(this FrameworkElement element, Action<bool> apply)
+    {
+        element.SetValue(PaperLayoutProperty, apply);
+        apply(IsPaper);
+    }
+
+    public static void AsPanelHeading(this TextBlock title) => title.PaperLayout(on =>
+    {
+        title.FontSize = IsClaude ? 16 : on ? 15 : 12.5;
+        title.Foreground = on ? Text : Dim;
+    });
 
     private sealed class SkinSpec
     {
@@ -130,11 +154,8 @@ internal static class Theme
     public static SolidColorBrush NavActiveFg { get; } = new();
 
     // ── 字体 ──
-    // 角色分工（Claude）：
-    //   Ui      = 界面文本 / 小标签 / 按钮 / 正文说明，用 Segoe UI Variable + 微软雅黑（清晰）；
-    //   Display = 编辑式标题（章节、页面标题、对话框）用 Georgia + Noto Serif SC；
-    //   Num     = 时钟、指标数值、余额等数字展示，同样用衬线，但作为独立实例以便换肤时按角色回写；
-    //   Mono    = 路径、命令、来源 tag。
+    // Ui / Display / Num / Mono 分别对应界面文字、标题、数字及路径等文本。
+    // Claude 将四个角色都设为同一套衬线字，保留独立实例供深色主题切换。
     // 字族实例必须彼此独立（即使源相同）：RefreshTree 用引用相等来区分角色，共用一个实例会把数值错刷成界面字体。
     public static FontFamily Ui { get; private set; } = new("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
     public static FontFamily Num { get; private set; } = new("Segoe UI Variable Display, Bahnschrift, Segoe UI");
@@ -165,14 +186,15 @@ internal static class Theme
     public static bool IsClaude => _spec.Id == Claude;
     public static bool HasPaper => _spec.Paper;
 
-    public static bool IsSupported(string id) => id is Ink or Solid or Claude;
+    public static bool IsSupported(string id) => id is Ink or Glass or Claude or Dusk;
 
     public static string Normalize(string id)
     {
         string key = (id ?? "").Trim().ToLowerInvariant();
         return key switch
         {
-            Solid => Solid,
+            Glass => Glass,
+            Dusk => Dusk,
             Claude => Claude,
             _ => Ink,
         };
@@ -180,18 +202,74 @@ internal static class Theme
 
     // ─────────────────────────────────────────────────────────── 换肤入口
 
-    public static void Apply(string themeId)
+    internal static int DefaultTransparency(string id) => id == Glass ? 34 : id == Ink ? 9 : 0;
+    internal static bool BlurEnabled(Config cfg) => cfg.Style().Blur ?? cfg.Theme == Glass;
+    private static string _font;
+
+    private static Color ColorOr(string hex, Color fallback) =>
+        hex?.Length == 7 && hex[0] == '#' && uint.TryParse(hex.AsSpan(1),
+            System.Globalization.NumberStyles.HexNumber, null, out uint rgb)
+            ? Hex(0xFF000000 | rgb) : fallback;
+
+    public static void Apply(string themeId, SkinOptions style = null)
     {
         string id = Normalize(themeId);
-        bool changed = !_initialized || id != _spec.Id;
+        bool changed = !_initialized || id != _spec.Id || _font != style?.Font;
+        _font = style?.Font;
 
         FontFamily oldUi = Ui, oldNum = Num, oldMono = Mono, oldDisplay = Display;
         SkinSpec next = id switch
         {
-            Solid => SolidSpec(),
+            Glass => GlassSpec(),
+            Dusk => DuskSpec(),
             Claude => ClaudeSpec(),
             _ => InkSpec(),
         };
+        if (style != null)
+        {
+            var surface = ColorOr(style.Background, next.Surface);
+            surface.A = (byte)Math.Round(255 * (100 - Math.Clamp(style.Transparency ?? DefaultTransparency(id), 0, 100)) / 100.0);
+            next.Surface = surface;
+            if (!string.IsNullOrEmpty(style.Foreground) || !string.IsNullOrEmpty(style.Background))
+            {
+                static bool Light(Color c) => 299 * c.R + 587 * c.G + 114 * c.B > 148000;
+                var foreground = ColorOr(style.Foreground, Light(surface) ? Hex(0xFF202020) : Hex(0xFFF8F8FA));
+                // 自定义文字反转明暗时，表单不能再沿用同色底，否则连恢复按钮都会看不清。
+                if (Light(foreground) == Light(next.DialogBg))
+                {
+                    var shell = Light(foreground) ? InkSpec() : ClaudeSpec();
+                    next.DialogBg = shell.DialogBg;
+                    next.SidebarBg = shell.SidebarBg;
+                    next.CardBg = shell.CardBg;
+                    next.Field = shell.Field;
+                    next.ControlBg = shell.ControlBg;
+                    next.ControlActive = shell.ControlActive;
+                    next.NavActiveFg = shell.NavActiveFg;
+                    next.NavActiveBg = shell.NavActiveBg;
+                    next.MenuBg = shell.MenuBg;
+                    next.Track = shell.Track;
+                    next.Hover = shell.Hover;
+                    next.Hair = shell.Hair;
+                    next.HairStrong = shell.HairStrong;
+                }
+                next.Text = next.Dim = next.Faint = foreground;
+            }
+            if (!string.IsNullOrEmpty(style.Accent))
+            {
+                next.Accent = next.AccentInk = next.SwitchOnBg = next.SwitchOnBorder = ColorOr(style.Accent, next.Accent);
+                next.AccentLine = next.FocusRing = next.Accent;
+                next.SwitchKnobOn = next.Accent.R + next.Accent.G + next.Accent.B > 400 ? Colors.Black : Colors.White;
+                next.AccentSoft = Color.FromArgb(42, next.Accent.R, next.Accent.G, next.Accent.B);
+            }
+            if (!string.IsNullOrWhiteSpace(_font) && _font.IndexOfAny(new[] { '#', '/', '\\', ':', ',' }) < 0)
+            {
+                string family = _font + ", Microsoft YaHei UI, Segoe UI Symbol";
+                next.Ui = new(family);
+                next.Num = new(family);
+                next.Mono = new(family);
+                next.Display = new(family);
+            }
+        }
         _spec = next;
 
         Paint(Text, next.Text);
@@ -240,10 +318,14 @@ internal static class Theme
         Paint(NavActiveBg, next.NavActiveBg);
         Paint(NavActiveFg, next.NavActiveFg);
 
-        Ui = next.Ui;
-        Num = next.Num;
-        Mono = next.Mono;
-        Display = next.Display;
+        // 重复应用同一主题时控件仍持有原字族引用，必须保留它们供下次换肤映射。
+        if (changed)
+        {
+            Ui = next.Ui;
+            Num = next.Num;
+            Mono = next.Mono;
+            Display = next.Display;
+        }
         ValueWeight = next.ValueWeight;
         Ease = next.Ease;
         MotionScale = next.MotionScale;
@@ -358,7 +440,7 @@ internal static class Theme
 
     // Claude 的圆角要克制：按钮 / 输入框是略圆的矩形，只有开关、圆点这类语义本身是圆的才保持全圆。
     // 千万不要把 999 当成“高级感”：分段控件、按钮、输入框全变大椭圆，是廉价原型感。
-    private static Dictionary<CornerRole, CornerRadius> ClaudeRadii() => Radii(
+    private static Dictionary<CornerRole, CornerRadius> DuskRadii() => Radii(
         button: 10, ghost: 8, icon: 8, mini: 8, field: 11, card: 16,
         dialog: 20, menu: 12, menuItem: 7, segment: 10, segmentItem: 7,
         chip: 8, pill: 7, tile: 14, nav: 10);
@@ -398,18 +480,69 @@ internal static class Theme
         };
     }
 
-    private static SkinSpec SolidSpec()
+    private static SkinSpec GlassSpec()
     {
         SkinSpec spec = InkSpec();
-        spec.Id = Solid;
-        spec.Surface = Hex(0xFF0B0B0D);
+        spec.Id = Glass;
+        spec.Surface = Hex(0xA825334B);
+        spec.Accent = spec.SwitchOnBg = spec.SwitchOnBorder = Hex(0xFF95D9FF);
+        spec.Purple = Hex(0xFFCBB8FF);
+        return spec;
+    }
+
+    private static SkinSpec DuskSpec()
+    {
+        var spec = PaperBase();
+        spec.Id = Dusk;
+        spec.Ui = new(DuskFont);
+        spec.Num = new(DuskFont);
+        spec.Display = new(DuskFont);
+        spec.Mono = new(DuskFont);
+        spec.Surface = spec.DialogBg = Hex(0xFFF3EFE6);
+        spec.CardBg = spec.NavActiveBg = Hex(0xFFE8E3D6);
+        spec.Text = Hex(0xFF26251F);
+        spec.Dim = Hex(0xFF514C42);
+        spec.Faint = Hex(0xFF726E63);
+        spec.Accent = spec.SwitchOnBg = spec.SwitchOnBorder = Hex(0xFFC65E37);
+        spec.Purple = Hex(0xFF517668);
+        spec.Drive = Hex(0xFF7C8985);
+        spec.Hair = Hex(0xFFDAD4C8);
+        spec.Track = Hex(0xFFDED9CD);
         return spec;
     }
 
     private static SkinSpec ClaudeSpec()
     {
-        // 编辑式分工：标题 / 数值用衬线，界面小字 / 按钮 / 说明退回干净的人体工学无衬线。
-        // 每个角色单独 new FontFamily，即使源相同也保留独立的引用身份（见字段说明）。
+        var spec = PaperBase();
+        spec.Ui = new(ClaudeFont);
+        spec.Display = new(ClaudeFont);
+        spec.Mono = new(ClaudeFont);
+        spec.Num = new(ClaudeFont);
+        spec.ValueWeight = FontWeights.Normal;
+        spec.Surface = spec.DialogBg = Hex(0xFFFAF9F5);
+        spec.SidebarBg = spec.ControlBg = Hex(0xFFF0EEE6);
+        spec.CardBg = spec.Field = spec.ControlActive = spec.MenuBg = Hex(0xFFFFFEFB);
+        spec.Text = spec.PrimaryBg = spec.NavActiveFg = Hex(0xFF262624);
+        spec.Dim = Hex(0xFF4D4C48);
+        spec.Faint = Hex(0xFF696861);
+        spec.Hair = Hex(0xFFE5E3DB);
+        spec.MenuBorder = spec.HairStrong = Hex(0xFFD3D1C7);
+        spec.NavActiveBg = spec.Track = Hex(0xFFE6E4DD);
+        spec.Accent = spec.SwitchOnBg = spec.SwitchOnBorder = Hex(0xFFD97757);
+        spec.AccentInk = Hex(0xFF9F442B);
+        spec.AccentSoft = Hex(0xFFF9EBE4);
+        spec.Purple = spec.Drive = Hex(0xFF8D887F);
+        spec.SwitchKnobOff = Hex(0xFF827E75);
+        spec.Radii = Radii(
+            button: 8, ghost: 7, icon: 7, mini: 6, field: 9, card: 12,
+            dialog: 16, menu: 12, menuItem: 6, segment: 9, segmentItem: 7,
+            chip: 6, pill: 7, tile: 10, nav: 8);
+        return spec;
+    }
+
+    private static SkinSpec PaperBase()
+    {
+        // 暮色与 Claude 各自设置字体和颜色，保留共同的缓动与基础状态。
         return new SkinSpec
         {
             Id = Claude,
@@ -434,14 +567,10 @@ internal static class Theme
             DropBorder = Hex(0xFFBDB4A3), LetterInk = Hex(0xFF1A1A1A),
             NavActiveBg = Hex(0xFFE5DFD2), NavActiveFg = Hex(0xFF9E4529),
             ShadowColor = Color.FromRgb(0x3A, 0x2D, 0x22),
-            Ui = new("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"),
-            Num = new("Georgia, Noto Serif SC, SimSun, Segoe UI Symbol"),
-            Mono = new("Cascadia Mono, Consolas"),
-            Display = new("Georgia, Noto Serif SC, SimSun, Segoe UI Symbol"),
             ValueWeight = FontWeights.SemiBold,
             Ease = MakeEase(true),
             MotionScale = 1.24, BarOmega = 14.5, BarZeta = 0.68, TileOmega = 18.5, TileZeta = 0.62,
-            Radii = ClaudeRadii(),
+            Radii = DuskRadii(),
         };
     }
 
@@ -460,6 +589,13 @@ internal static class Theme
         app.Resources["SkinTooltipFg"] = new SolidColorBrush(Text.Color);
         app.Resources["SkinTooltipRadius"] = Radius(CornerRole.MenuItem);
         app.Resources["SkinFontUi"] = Ui;
+        app.Resources["SkinAccent"] = new SolidColorBrush(Accent.Color);
+        app.Resources["SkinTrack"] = new SolidColorBrush(Track.Color);
+        app.Resources["SkinField"] = new SolidColorBrush(ControlBg.Color);
+        app.Resources["SkinHover"] = new SolidColorBrush(Hover.Color);
+        app.Resources["SkinSelected"] = new SolidColorBrush(AccentSoft.Color);
+        app.Resources["SkinDim"] = new SolidColorBrush(Dim.Color);
+        app.Resources["SkinBorder"] = new SolidColorBrush(HairStrong.Color);
     }
 
     /// <summary>把刚换的字体、圆角、custom draw 控件和纸纹回写到所有已存在的窗口。</summary>
@@ -501,6 +637,7 @@ internal static class Theme
                     textElement.FontFamily = MapFont(textElement.FontFamily, oldUi, oldNum, oldMono, oldDisplay);
                 }
 
+                if (dep.GetValue(PaperLayoutProperty) is Action<bool> layout) layout(IsPaper);
                 if (dep is PaperTexture paper) paper.InvalidateVisual();
                 if (dep is Bar bar) bar.InvalidateVisual();
                 if (dep is UsageRing ring) ring.InvalidateVisual();

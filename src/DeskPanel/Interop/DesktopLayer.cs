@@ -213,9 +213,9 @@ internal sealed class DesktopLayer : IDisposable
     /// 一旦插了虚拟显示器（比如远程串流软件创建的那块屏成了主屏），
     /// WorkArea 会指向那块虚拟屏，面板就被摆到物理屏幕之外 —— 看起来就像“没开机自启”。
     ///
-    /// 选屏顺序：鼠标所在屏 → 主屏。宽度上限仍是工作区宽的 30%。
+    /// 选屏顺序：鼠标所在屏 → 主屏。宽度不超过当前工作区。
     /// </summary>
-    public void Place(int requestedWidthDip = 0)
+    public void Place(int requestedWidthDip = 0, bool trace = true)
     {
         // 1) 选屏：优先鼠标所在那块，取不到再退回主屏
         IntPtr mon = IntPtr.Zero;
@@ -225,7 +225,7 @@ internal sealed class DesktopLayer : IDisposable
         var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
         if (mon == IntPtr.Zero || !Native.GetMonitorInfoW(mon, ref mi))
         {
-            PlaceFallbackDip();
+            PlaceFallbackDip(requestedWidthDip);
             return;
         }
 
@@ -233,7 +233,7 @@ internal sealed class DesktopLayer : IDisposable
         int workH = mi.rcWork.Bottom - mi.rcWork.Top;
         if (workW <= 0 || workH <= 0)
         {
-            PlaceFallbackDip();
+            PlaceFallbackDip(requestedWidthDip);
             return;
         }
 
@@ -246,14 +246,9 @@ internal sealed class DesktopLayer : IDisposable
         }
         catch { }
 
-        // 3) 宽度：配置的 DIP 宽 → 物理宽，且不超过工作区宽的 30%
-        // 宽度以调用方给的配置值为准；没给才退回窗口当前宽度。
-        // 以前读 _window.Width 会被上一次的窗口宽度污染（越来越宽、卡在 420）。
+        // 尊重用户指定的宽度，仅在超出当前屏幕时限制。
         double requested = requestedWidthDip > 0 ? requestedWidthDip : _window.Width;
-        double widthDip = Math.Clamp(requested, 200, 600);
-        int widthPx = (int)Math.Round(widthDip * scale);
-        int maxPx = (int)Math.Round(workW * 0.30);
-        if (widthPx > maxPx) widthPx = Math.Max((int)Math.Round(200 * scale), maxPx);
+        int widthPx = Math.Min(workW, (int)Math.Round(Math.Clamp(requested, 220, 600) * scale));
 
         int x = mi.rcWork.Right - widthPx;
         int y = mi.rcWork.Top;
@@ -269,6 +264,7 @@ internal sealed class DesktopLayer : IDisposable
         Native.SetWindowPos(_hwnd, IntPtr.Zero, x, y, widthPx, workH,
             Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
 
+        if (!trace) return;
         var r = new Native.RECT();
         Native.GetWindowRect(_hwnd, ref r);
 
@@ -281,12 +277,12 @@ internal sealed class DesktopLayer : IDisposable
     }
 
     /// <summary>取不到显示器信息时的退路：仍按 WPF 的 DIP 工作区贴右边缘。</summary>
-    private void PlaceFallbackDip()
+    private void PlaceFallbackDip(int requestedWidthDip)
     {
         Rect wa = SystemParameters.WorkArea;
 
-        double width = _window.Width;
-        double maxWidth = Math.Max(240, wa.Width * 0.30);
+        double width = requestedWidthDip > 0 ? requestedWidthDip : _window.Width;
+        double maxWidth = wa.Width;
         if (width > maxWidth) width = maxWidth;
         if (width < 200) width = 200;
         _window.Width = width;

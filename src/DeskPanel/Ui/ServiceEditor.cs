@@ -76,7 +76,7 @@ internal sealed class ServiceEditor : DialogShell
         var dirGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
         dirGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         dirGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        dirGrid.Children.Add(Field("工作目录（可空，默认取命令所在目录）", _workDir, 0));
+        dirGrid.Children.Add(Field("工作目录（可选）", _workDir, 0));
         var pickDir = Kit.Ghost("选择…", () =>
         {
             var picked = FolderPicker.Pick("选择工作目录");
@@ -89,12 +89,12 @@ internal sealed class ServiceEditor : DialogShell
         Grid.SetRow(dirGrid, 3);
         rows.Children.Add(dirGrid);
 
-        rows.Children.Add(Field("进程名（逗号分隔，例如 python, node —— 用来判断是否在跑）", _processes, 4));
-        rows.Children.Add(Field("停止时额外匹配的命令行关键字（可空，例如 main.py）", _stopMatch, 5));
+        rows.Children.Add(Field("进程名（逗号分隔，不含 .exe）", _processes, 4));
+        rows.Children.Add(Field("停止匹配关键字（可选）", _stopMatch, 5));
 
         var hint = new TextBlock
         {
-            Text = "点 ▶ 启动这条命令；点 ■ 会结束匹配到的进程。",
+            Text = "停止服务会结束匹配的进程。",
             FontFamily = Theme.Ui,
             FontSize = 10.5,
             Foreground = Theme.Faint,

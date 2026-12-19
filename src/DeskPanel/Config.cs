@@ -50,21 +50,24 @@ public sealed class UsageCfg
     /// <summary>是否显示额度区。</summary>
     public bool Enabled { get; set; } = false;
 
+    public List<CustomSource> Custom { get; set; } = new();
+    internal IEnumerable<(string Id, string Name)> All => Sources.Concat(Custom.Select(x => (x.Id, x.Name)));
     internal static readonly (string Id, string Name)[] Sources =
         { ("go", "OpenCode Go"), ("deepseek", "DeepSeek"), ("qianfan", "千帆"), ("codex", "Codex") };
     public HashSet<string> HiddenSources { get; set; } = new();
     internal bool Visible(string id) => HiddenSources?.Contains(id) != true;
     internal bool Active(string id) => Enabled && Visible(id);
-    internal bool HasSources => Enabled && Sources.Any(x => Visible(x.Id));
+    internal bool HasSources => Enabled && All.Any(x => Visible(x.Id));
 
     internal string Resolve(string current, bool advance = false)
     {
-        int start = Array.FindIndex(Sources, x => x.Id == current?.Trim().ToLowerInvariant());
+        var sources = All.ToArray();
+        int start = Array.FindIndex(sources, x => x.Id == current?.Trim().ToLowerInvariant());
         if (start < 0) start = 0;
         else if (advance) start++;
-        for (int i = 0; i < Sources.Length; i++)
+        for (int i = 0; i < sources.Length; i++)
         {
-            var id = Sources[(start + i) % Sources.Length].Id;
+            var id = sources[(start + i) % sources.Length].Id;
             if (Visible(id)) return id;
         }
         return "";
@@ -94,15 +97,33 @@ public sealed class UpdateCfg
     /// <summary>检测间隔（小时），默认 6。</summary>
     public int CheckHours { get; set; } = 6;
 }
+public sealed class SkinOptions
+{
+    public int? Transparency { get; set; }
+    public string Background { get; set; }
+    public string Foreground { get; set; }
+    public string Accent { get; set; }
+    public string Font { get; set; }
+    public bool? Blur { get; set; }
+}
+
 public sealed class Config
 {
     public int Width { get; set; } = 300;
     public int RefreshMs { get; set; } = 1000;
 
-    /// <summary>皮肤 id：ink = 墨夜深色半透明；solid = 纯黑不透明；claude = 暖纸衬线。</summary>
+    public Dictionary<string, SkinOptions> Skins { get; set; } = new();
+    internal SkinOptions Style()
+    {
+        if (!Skins.TryGetValue(Theme, out var style) || style == null)
+            Skins[Theme] = style = new();
+        return style;
+    }
+
     public string Theme { get; set; } = "ink";
 
-    public bool Acrylic { get; set; } = false;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Acrylic { get; set; } // 旧配置迁移
     public bool ShowClock { get; set; } = true;
 
     /// <summary>时钟显示秒（0 = 不显示）。</summary>
@@ -229,6 +250,19 @@ public sealed class Config
         if (Width < 220 || Width > 600) { Width = 300; dirty = true; }
         if (RefreshMs < 500) { RefreshMs = 1000; dirty = true; }
         if (ClockSeconds < 0 || ClockSeconds > 59) { ClockSeconds = 0; dirty = true; }
+        Skins ??= new();
+        if (Theme == "solid")
+        {
+            Theme = Ui.Theme.Ink;
+            Style().Transparency = 0;
+            dirty = true;
+        }
+        if (Acrylic)
+        {
+            if (Theme == Ui.Theme.Ink) Style().Blur = true;
+            Acrylic = false;
+            dirty = true;
+        }
         if (!Ui.Theme.IsSupported(Theme))
         {
             Theme = Ui.Theme.Ink;
@@ -262,6 +296,10 @@ public sealed class Config
         Services ??= new();
         Usage ??= new UsageCfg();
         Usage.HiddenSources ??= new();
+        Usage.Custom ??= new();
+        var ids = new HashSet<string>();
+        if (Usage.Custom.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name)
+            || x.Id?.StartsWith("custom:") != true || !ids.Add(x.Id)) > 0) dirty = true;
         Update ??= new UpdateCfg();
 
         if (Launcher.Columns < 1 || Launcher.Columns > 8) { Launcher.Columns = 3; dirty = true; }

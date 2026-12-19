@@ -23,7 +23,8 @@ internal sealed class Tray : IDisposable
         _hwnd = hwnd;
         _window = window;
 
-        _icon = LoadTrayIcon();
+        int size = (int)Math.Round(SystemParameters.SmallIconWidth * System.Windows.Media.VisualTreeHelper.GetDpi(window).DpiScaleX);
+        _icon = LoadTrayIcon(size);
         Log.Write($"tray icon=0x{_icon.ToInt64():X}");
         _data = new Native.NOTIFYICONDATA
         {
@@ -39,7 +40,7 @@ internal sealed class Tray : IDisposable
         Log.Write("tray added");
     }
 
-    private static IntPtr LoadTrayIcon()
+    private static IntPtr LoadTrayIcon(int size)
     {
         try
         {
@@ -47,21 +48,26 @@ internal sealed class Tray : IDisposable
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, "app.ico");
 
-            if (!File.Exists(path))
+            // 升级后同步旧版托盘缓存，避免任务栏和程序图标不一致。
+            var res = Application.GetResourceStream(new Uri("Resources/app.ico", UriKind.Relative));
+            if (res?.Stream != null)
             {
-                var res = Application.GetResourceStream(new Uri("Resources/app.ico", UriKind.Relative));
-                if (res?.Stream != null)
+                using var stream = res.Stream;
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                var icon = buffer.ToArray();
+                if (!File.Exists(path) || !icon.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
                 {
-                    using var stream = res.Stream;
-                    using var fs = File.Create(path);
-                    stream.CopyTo(fs);
+                    string temp = path + ".tmp";
+                    File.WriteAllBytes(temp, icon);
+                    File.Move(temp, path, overwrite: true);
                 }
             }
 
             if (File.Exists(path))
-                return Native.LoadImageW(IntPtr.Zero, path, Native.IMAGE_ICON, 16, 16, Native.LR_LOADFROMFILE);
+                return Native.LoadImageW(IntPtr.Zero, path, Native.IMAGE_ICON, size, size, Native.LR_LOADFROMFILE);
         }
-        catch { }
+        catch (Exception ex) { Log.Ex(ex); }
         return IntPtr.Zero;
     }
 

@@ -1,0 +1,129 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- 透明度：整条可点击，滑块的鼠标命中区大于可见圆点。 -->
+  <Style TargetType="Slider">
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Slider">
+          <Grid Background="Transparent">
+            <Border Background="{DynamicResource SkinTrack}" Height="5" CornerRadius="2.5" Margin="6,0"/>
+            <Track x:Name="PART_Track">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Focusable="False" Command="Slider.DecreaseLarge">
+                  <RepeatButton.Template>
+                    <ControlTemplate TargetType="RepeatButton">
+                      <Grid Background="Transparent">
+                        <Border Height="5" CornerRadius="2.5" Margin="6,0,-13,0" Background="{DynamicResource SkinAccent}"/>
+                      </Grid>
+                    </ControlTemplate>
+                  </RepeatButton.Template>
+                </RepeatButton>
+              </Track.DecreaseRepeatButton>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Focusable="False" Command="Slider.IncreaseLarge">
+                  <RepeatButton.Template>
+                    <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+                  </RepeatButton.Template>
+                </RepeatButton>
+              </Track.IncreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb Width="24" Focusable="False">
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Grid Background="Transparent">
+                        <Ellipse x:Name="halo" Width="24" Height="24" Fill="{DynamicResource SkinAccent}" Opacity="0"/>
+                        <Ellipse Width="16" Height="16" Fill="{DynamicResource SkinAccent}"/>
+                        <Ellipse Width="8" Height="8" Fill="{DynamicResource SkinTooltipBg}"/>
+                      </Grid>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="halo" Property="Opacity" Value=".16"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="halo" Property="Opacity" Value=".28"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- 字体和额度来源共用同一套选择框、浮层与选中标识。 -->
+  <Style x:Key="ChoiceItem" TargetType="ComboBoxItem">
+    <Setter Property="Foreground" Value="{DynamicResource SkinTooltipFg}"/>
+    <Setter Property="FontFamily" Value="{DynamicResource SkinFontUi}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBoxItem">
+          <Border x:Name="row" CornerRadius="6" Background="Transparent" Padding="10,6" Margin="0,1">
+            <DockPanel>
+              <Path x:Name="check" DockPanel.Dock="Right" Stroke="{DynamicResource SkinAccent}" StrokeThickness="2"
+                    Data="M1,6 L5,10 L13,2" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Hidden"/>
+              <ContentPresenter VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource SkinHover}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="row" Property="Background" Value="{DynamicResource SkinSelected}"/>
+              <Setter TargetName="check" Property="Visibility" Value="Visible"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="ComboBox">
+    <Setter Property="FontFamily" Value="{DynamicResource SkinFontUi}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="MaxDropDownHeight" Value="310"/>
+    <Setter Property="ItemContainerStyle" Value="{StaticResource ChoiceItem}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBox">
+          <Grid>
+            <Border x:Name="field" Background="{DynamicResource SkinField}" BorderBrush="{DynamicResource SkinBorder}"
+                    BorderThickness="1" CornerRadius="9"/>
+            <ToggleButton IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                          Cursor="Hand" ClickMode="Press" Focusable="False">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border x:Name="hit" Background="Transparent" CornerRadius="9"/>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hit" Property="Background" Value="{DynamicResource SkinHover}"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <TextBlock Text="{TemplateBinding Text}" VerticalAlignment="Center" Margin="12,0,36,0" IsHitTestVisible="False"
+                       Foreground="{DynamicResource SkinTooltipFg}" TextTrimming="CharacterEllipsis"/>
+            <Path x:Name="arrow" Margin="0,0,13,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                  Data="M1,1 L6,6 L11,1" Stroke="{DynamicResource SkinDim}" StrokeThickness="1.6"
+                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"/>
+            <Popup x:Name="PART_Popup" Placement="Bottom" VerticalOffset="4" AllowsTransparency="True"
+                   IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False">
+              <Border Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                      MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="5" CornerRadius="11"
+                      BorderBrush="{DynamicResource SkinBorder}" BorderThickness="1" Background="{DynamicResource SkinTooltipBg}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
+              </Border>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="field" Property="BorderBrush" Value="{DynamicResource SkinAccent}"/></Trigger>
+            <Trigger Property="IsDropDownOpen" Value="True">
+              <Setter TargetName="field" Property="BorderBrush" Value="{DynamicResource SkinAccent}"/>
+              <Setter TargetName="arrow" Property="Data" Value="M1,6 L6,1 L11,6"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+</ResourceDictionary>

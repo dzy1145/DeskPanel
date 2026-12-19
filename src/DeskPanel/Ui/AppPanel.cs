@@ -76,6 +76,12 @@ internal sealed class AppPanel : StackPanel
             VerticalAlignment = VerticalAlignment.Center,
         };
 
+        title.AsPanelHeading();
+        _editText.PaperLayout(on =>
+        {
+            _editText.FontSize = on ? 12 : 10.5;
+            editBtn.Padding = new Thickness(7, 2, on ? 0 : 7, 2);
+        });
         _undoBtn = new Border
         {
             Padding = new Thickness(7, 2, 7, 2),
@@ -103,6 +109,12 @@ internal sealed class AppPanel : StackPanel
 
         // ---- 网格 ----
         _board.Columns = Math.Max(1, _cfg.Launcher.Columns);
+        // 预览宽度或换肤后，等布局确定实际列宽再定位，避免沿用之前的横坐标。
+        _board.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged && _board.SkipAnimation == null)
+                _board.Relayout(false);
+        };
         _board.ClipToBounds = false;
         _board.MouseMove += OnBoardMouseMove;
         _board.MouseLeftButtonUp += (_, _) => EndDrag();
@@ -139,6 +151,15 @@ internal sealed class AppPanel : StackPanel
         };
 
         Rebuild();
+        this.PaperLayout(_ =>
+        {
+            if (_board.CellHeight == CellH()) return;
+            _board.CellHeight = CellH();
+            _scroll.MaxHeight = Rows() * CellH() - 4;
+            foreach (FrameworkElement tile in _board.Children) tile.Height = CellH() - 4;
+            _board.InvalidateMeasure();
+            _board.Relayout(false);
+        });
     }
 
     // ------------------------------------------------------------ 构建
@@ -150,7 +171,7 @@ internal sealed class AppPanel : StackPanel
     private double CellH()
     {
         int rows = Rows();
-        return rows <= 3 ? 60 : rows == 4 ? 54 : 48;
+        return rows <= 3 ? (Theme.IsPaper ? 63 : 60) : rows == 4 ? 54 : 48;
     }
 
     private void Rebuild()

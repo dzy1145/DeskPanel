@@ -15,30 +15,41 @@ namespace DeskPanel.Ui;
 /// 可视化设置：左侧分区导航 + 右侧卡片式表单。
 /// 改动先写进草稿 <see cref="_draft"/>，点「保存」才落盘并让主窗口重载。
 /// </summary>
-internal sealed class SettingsWindow : Window
+internal sealed partial class SettingsWindow : Window
 {
     private readonly MainWindow _main;
     private Config _draft;
-    private readonly string _originalTheme;
     private bool _saved;
 
-    private readonly ContentControl _pageHost = new() { Margin = new Thickness(20, 6, 18, 8) };
+    private readonly ContentControl _pageHost = new() { Margin = new Thickness(24, 12, 24, 4) };
     private readonly List<(string id, Border host, TextBlock label)> _nav = new();
     private readonly Dictionary<string, Func<FrameworkElement>> _pages = new();
     private string _pageId = "appearance";
     private TextBlock _footerHint;
+    private readonly (bool, bool) _initialWindowOptions;
+
+    private void UpdateRestartStatus()
+    {
+        if (_footerHint.ToolTip != null) return; // 保留保存失败信息
+        _footerHint.Text = (_draft.DesktopLayer, _draft.NoActivate) == _initialWindowOptions
+            ? "" : "重启面板后生效";
+    }
 
     public SettingsWindow(MainWindow main, Config current)
     {
         _main = main;
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/DeskPanel;component/Ui/SettingsControls.xaml")
+        });
         _draft = Clone(current);
+        _initialWindowOptions = (current.DesktopLayer, current.NoActivate);
         _draft.Theme = Theme.Normalize(_draft.Theme);
-        _originalTheme = _draft.Theme;
 
         Title = "DeskPanel 设置";
         Width = 800;
-        // 780 DIP 刚好能把「外观」整页（含底部提示）露出来；小屏则退让给可用工作区，靠滚动查看。
-        Height = Math.Min(780, Math.Max(620, SystemParameters.WorkArea.Height - 40));
+        Height = Math.Min(676, Math.Max(540, SystemParameters.WorkArea.Height - 40));
+        UseLayoutRounding = true;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
@@ -65,7 +76,7 @@ internal sealed class SettingsWindow : Window
         Closed += (_, _) =>
         {
             // 只是点卡片看了预览就取消/关窗：把实时换肤退回打开设置前的皮肤，不写配置。
-            if (!_saved && Theme.CurrentId != _originalTheme) _main.PreviewSkin(_originalTheme);
+            if (!_saved) _main.PreviewAppearance();
         };
     }
 
@@ -190,7 +201,7 @@ internal sealed class SettingsWindow : Window
 
     private FrameworkElement BuildNav()
     {
-        var panel = new StackPanel { Margin = new Thickness(10, 14, 10, 10) };
+        var panel = new StackPanel { Margin = new Thickness(12, 10, 12, 12) };
 
         AddNav(panel, "appearance", "外观");
         AddNav(panel, "monitor", "监控");
@@ -212,13 +223,37 @@ internal sealed class SettingsWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
         };
+        // 仅 Claude 使用线性分区图标，路径与文字共用同一个点击区域。
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(id switch
+            {
+                "appearance" => "M2,4 H18 V16 H2 Z M7,4 V16",
+                "monitor" => "M1,10 H5 L8,3 12,17 15,10 H19",
+                "launcher" => "M3,3 H8 V8 H3 Z M12,3 H17 V8 H12 Z M3,12 H8 V17 H3 Z M12,12 H17 V17 H12 Z",
+                "services" => "M2,4 H18 V9 H2 Z M2,11 H18 V16 H2 Z M5,6 V7 M5,13 V14",
+                "usage" => "M3,17 V12 M9,17 V4 M15,17 V8 M1,18 H19",
+                _ => "M10,2 A8,8 0 1 1 9.99,2 M10,9 V14 M10,6 V7"
+            }),
+            Stroke = Theme.Dim, StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round,
+            Width = 20, Height = 20, Margin = new Thickness(10, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var contents = new StackPanel { Orientation = Orientation.Horizontal };
+        contents.Children.Add(icon);
+        contents.Children.Add(label);
+        contents.PaperLayout(_ =>
+        {
+            icon.Visibility = Theme.IsClaude ? Visibility.Visible : Visibility.Collapsed;
+            label.FontSize = Theme.IsClaude ? 14 : 12.5;
+        });
         var item = new Border
         {
             Height = 36,
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
-            Margin = new Thickness(0, 1, 0, 1),
-            Child = label,
+            Margin = new Thickness(0, 2, 0, 2),
+            Child = contents,
         };
         item.WithRadius(CornerRole.Nav);
         item.MouseEnter += (_, _) =>
@@ -247,7 +282,6 @@ internal sealed class SettingsWindow : Window
 
         _footerHint = new TextBlock
         {
-            Text = "改动会写入 config.json",
             FontFamily = Theme.Ui,
             FontSize = 10.5,
             Foreground = Theme.Faint,
@@ -261,10 +295,10 @@ internal sealed class SettingsWindow : Window
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 18, 0),
+            Margin = new Thickness(0, 0, 24, 0),
         };
         var cancel = Kit.Button("取消", false, Close);
-        cancel.Margin = new Thickness(0, 0, 8, 0);
+        cancel.Margin = new Thickness(0, 0, 12, 0);
         buttons.Children.Add(cancel);
         buttons.Children.Add(Kit.Button("保存", true, Save));
         Grid.SetColumn(buttons, 1);
@@ -300,15 +334,23 @@ internal sealed class SettingsWindow : Window
 
     private FrameworkElement BuildAppearance()
     {
-        var widthStepper = new Widgets.Stepper(_draft.Width, 220, 420, 20);
-        widthStepper.Changed += v => _draft.Width = v;
-
         var skin = new Widgets.SkinPicker(_draft.Theme);
+        var appearance = new Border { Child = BuildStyleCard() };
+        void Preview()
+        {
+            _main.PreviewAppearance(_draft);
+            appearance.Child = BuildStyleCard();
+        }
         skin.Changed += v =>
         {
             _draft.Theme = v;
-            _main.PreviewSkin(v);
+            Preview();
         };
+        var reset = Kit.Button("恢复默认样式", false, () =>
+        {
+            _draft.Skins.Remove(_draft.Theme);
+            Preview();
+        });
 
         var clock = new Widgets.Switch(_draft.ShowClock);
         clock.Changed += v => _draft.ShowClock = v;
@@ -317,35 +359,27 @@ internal sealed class SettingsWindow : Window
         seconds.Changed += v => _draft.ClockSeconds = v ? 1 : 0;
 
         var layer = new Widgets.Switch(_draft.DesktopLayer);
-        layer.Changed += v => _draft.DesktopLayer = v;
+        layer.Changed += v => { _draft.DesktopLayer = v; UpdateRestartStatus(); };
 
         var noActivate = new Widgets.Switch(_draft.NoActivate);
-        noActivate.Changed += v => _draft.NoActivate = v;
+        noActivate.Changed += v => { _draft.NoActivate = v; UpdateRestartStatus(); };
 
-        var acrylic = new Widgets.Switch(_draft.Acrylic);
-        acrylic.Changed += v => _draft.Acrylic = v;
 
-        var skinHint = Text("点一下立即预览；取消会恢复原皮肤，保存后写入配置。", Theme.Faint, 10.5);
-        skinHint.Margin = new Thickness(0, 9, 0, 16);
+        skin.Margin = new Thickness(0, 0, 0, 16);
 
         return new StackPanel
         {
             Children =
             {
-                SectionTitle("外观", "皮肤、面板尺寸与桌面层行为"),
+                SectionTitle("外观", reset),
                 skin,
-                skinHint,
+                appearance,
                 Widgets.Card(
-                    Widgets.Row("宽度", "DIP；内容更宽时会自动加宽到刚好放得下，上限是工作区的 30%", widthStepper),
                     Widgets.Row("显示时钟", null, clock),
-                    Widgets.Row("时钟显示秒", null, seconds),
-                    Widgets.Row("亚克力模糊", "分层窗口不吃该效果；Claude 皮肤用不透明暖纸，会跳过亚克力", acrylic),
-                    Widgets.Row("贴桌面层", "关闭后变成普通置顶窗口（不会只在 Win+D 后出现）", layer),
-                    Widgets.Row("点击不抢焦点", "开启后可能吞掉部分鼠标输入", noActivate, divider: false)),
-
-                SectionTitle("提示", null, 16),
-                Text("皮肤、宽度、刷新间隔、常用列数、服务、额度会立即生效；亚克力、贴桌面层、点击不抢焦点需要重启一次面板。",
-                     Theme.Faint, 10.5),
+                    Widgets.Row("显示秒数", null, seconds, divider: false)),
+                Widgets.Card(
+                    Widgets.Row("贴桌面层", null, layer),
+                    Widgets.Row("点击不抢焦点", null, noActivate, divider: false)),
             },
         };
     }
@@ -381,14 +415,10 @@ internal sealed class SettingsWindow : Window
         {
             Children =
             {
-                SectionTitle("监控", "采样频率与要显示的磁盘"),
+                SectionTitle("监控"),
                 Widgets.Card(
-                    Widgets.Row("刷新间隔", "越小越跟手，越费 CPU；默认 1000 ms", refresh),
-                    Widgets.Row("监控磁盘", "只显示选中的固定盘（保存后立即生效）", chips, divider: false)),
-
-                SectionTitle("说明", null, 16),
-                Text("CPU 温度来自 ACPI 热区（PDH），GPU 温度/功耗来自 NVIDIA NVML；都不需要管理员权限。\n" +
-                     "没有 NVIDIA 显卡时 GPU 温度会显示 --，这是正常降级。", Theme.Faint, 10.5),
+                    Widgets.Row("刷新间隔", null, refresh),
+                    Widgets.Row("监控磁盘", null, chips, divider: false)),
             },
         };
     }
@@ -403,15 +433,6 @@ internal sealed class SettingsWindow : Window
         var rows = new Widgets.Stepper(_draft.Launcher.MaxRows, 1, 8, 1);
         rows.Changed += v => _draft.Launcher.MaxRows = v;
 
-        var count = new TextBlock
-        {
-            Text = $"{_draft.Launcher.Apps.Count} 个磁贴",
-            FontFamily = Theme.Num,
-            FontSize = 12.5,
-            Foreground = Theme.Dim,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
         var clear = Kit.Ghost("清空常用", () =>
         {
             if (_draft.Launcher.Apps.Count == 0) return;
@@ -425,16 +446,10 @@ internal sealed class SettingsWindow : Window
         {
             Children =
             {
-                SectionTitle("常用", "磁贴的列数与可见行数"),
+                SectionTitle("常用", clear),
                 Widgets.Card(
-                    Widgets.Row("列数", "每行放几个磁贴", columns),
-                    Widgets.Row("可见行数", "超出后在面板内部滚动，不显示滚动条", rows),
-                    Widgets.Row("磁贴数量", "在面板上拖入程序 / 快捷方式 / 文件夹 / 网址即可添加", count, divider: false)),
-
-                SectionTitle("维护", null, 16),
-                Widgets.Card(clear),
-
-                Text("提示：拖动排序在面板的「编辑」模式下可用；这里只调整网格尺寸。", Theme.Faint, 10.5),
+                    Widgets.Row("列数", null, columns),
+                    Widgets.Row("可见行数", null, rows, divider: false)),
             },
         };
     }
@@ -447,7 +462,7 @@ internal sealed class SettingsWindow : Window
 
         if (_draft.Services.Count == 0)
         {
-            list.Children.Add(Text("还没有服务。点下面的「新增服务」加一条。", Theme.Faint, 11));
+            list.Children.Add(new TextBlock { Text = "没有服务", Foreground = Theme.Dim, Margin = new Thickness(0, 12, 0, 12) });
         }
 
         for (int i = 0; i < _draft.Services.Count; i++)
@@ -465,7 +480,7 @@ internal sealed class SettingsWindow : Window
             };
             var command = new TextBlock
             {
-                Text = string.IsNullOrWhiteSpace(item.StartCommand) ? "（未填写启动命令）" : item.StartCommand,
+                Text = string.IsNullOrWhiteSpace(item.StartCommand) ? "未配置启动命令" : item.StartCommand,
                 FontFamily = Theme.Mono,
                 FontSize = 10,
                 Foreground = Theme.Faint,
@@ -496,7 +511,7 @@ internal sealed class SettingsWindow : Window
             actions.Children.Add(edit);
             actions.Children.Add(remove);
 
-            var grid = new Grid { MinHeight = 44 };
+            var grid = new Grid { MinHeight = 56 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.Children.Add(texts);
@@ -510,7 +525,7 @@ internal sealed class SettingsWindow : Window
             host.Children.Add(grid);
             if (index < _draft.Services.Count - 1)
             {
-                var hair = new Border { Height = 1, Background = Theme.Hair, Margin = new Thickness(0, 2, 0, 2) };
+                var hair = new Border { Height = 1, Background = Theme.Hair };
                 Grid.SetRow(hair, 1);
                 host.Children.Add(hair);
             }
@@ -524,17 +539,13 @@ internal sealed class SettingsWindow : Window
             _draft.Services.Add(editor.Result);
             ShowPage("services", animate: false);
         });
-        add.HorizontalAlignment = HorizontalAlignment.Left;
 
         return new StackPanel
         {
             Children =
             {
-                SectionTitle("服务", "启动命令 + 进程名；面板上点 ▶ 启动、点 ■ 停止"),
+                SectionTitle("服务", add),
                 Widgets.Card(list),
-                add,
-                Text("进程名决定“在跑”的判断（不带 .exe）；停止匹配关键字可选，用来区分同名进程。\n" +
-                     "关键字只对同架构、同权限的进程有效。", Theme.Faint, 10.5).Also(t => t.Margin = new Thickness(0, 10, 0, 0)),
             },
         };
     }
@@ -547,14 +558,14 @@ internal sealed class SettingsWindow : Window
         var usage = _draft.Usage;
         var modeHost = new Border();
         var modeRow = Widgets.Row("默认视图", "", modeHost, divider: false);
-        Widgets.Segmented mode = null;
+        ComboBox mode = null;
         var (openCodeHost, openCodeKey) = Kit.Secret(_draft.Usage.OpenCodeKey);
         var (deepSeekHost, deepSeekKey) = Kit.Secret(_draft.Usage.DeepSeekKey);
 
         // 千帆余量：点按钮 → 弹浏览器 → 登录后自动抓，不需要用户复制粘贴
         var qfStatus = new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(_draft.Usage.QianfanCurl) ? "未配置" : "已配置（捕获于本机）",
+            Text = string.IsNullOrWhiteSpace(_draft.Usage.QianfanCurl) ? "未配置" : "已配置",
             FontFamily = Theme.Ui,
             FontSize = 10.5,
             Foreground = Theme.Faint,
@@ -583,12 +594,12 @@ internal sealed class SettingsWindow : Window
                     _draft.Usage.Mode = "qianfan";
                     _draft.Usage.Enabled = true;
                     enabled.IsOn = true;
-                    if (mode != null) mode.Value = "qianfan";
-                    qfStatus.Text = "已抓到（" + result.Summary + "），点「保存」生效";
+                    if (mode != null) mode.SelectedValue = "qianfan";
+                    qfStatus.Text = "已获取 · " + result.Summary;
                 }
                 else
                 {
-                    qfStatus.Text = "没抓到：" + result.Error;
+                    qfStatus.Text = "抓取失败：" + result.Error;
                 }
             }
             catch (Exception ex)
@@ -612,23 +623,30 @@ internal sealed class SettingsWindow : Window
         openCodeKey.PasswordChanged += (_, _) => _draft.Usage.OpenCodeKey = openCodeKey.Password.Trim();
         deepSeekKey.PasswordChanged += (_, _) => _draft.Usage.DeepSeekKey = deepSeekKey.Password.Trim();
 
-        var go = Widgets.Row("OpenCode Go", "留空读 OPENCODE_GO_API_KEY", openCodeHost);
-        var ds = Widgets.Row("DeepSeek", "留空读 DEEPSEEK_API_KEY", deepSeekHost);
+        var go = Widgets.Row("OpenCode Go 密钥", null, openCodeHost, divider: false);
+        var ds = Widgets.Row("DeepSeek 密钥", null, deepSeekHost, divider: false);
         var qf = Widgets.Row("千帆余量", "", qfHost, divider: false);
+        openCodeHost.ToolTip = "默认使用 OPENCODE_GO_API_KEY";
+        deepSeekHost.ToolTip = "默认使用 DEEPSEEK_API_KEY";
         var credentials = Widgets.Card(go, ds, qf);
         var switches = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
         void UpdateSources()
         {
-            var options = UsageCfg.Sources.Where(x => usage.Visible(x.Id)).ToArray();
+            var options = usage.All.Where(x => usage.Visible(x.Id)).ToArray();
             usage.Mode = usage.Resolve(usage.Mode);
             modeRow.Visibility = options.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-            mode = options.Length > 1 ? new Widgets.Segmented(usage.Mode, options) : null;
-            if (mode != null) mode.Changed += v => usage.Mode = v;
+            mode = new ComboBox { Width = 220, DisplayMemberPath = "Name", SelectedValuePath = "Id",
+                ItemsSource = options.Select(x => new { x.Id, x.Name }).ToList(), SelectedValue = usage.Mode,
+                Padding = new Thickness(8, 5, 8, 5) };
+            mode.SelectionChanged += (sender, _) =>
+            {
+                if (((ComboBox)sender).SelectedValue is string next) usage.Mode = next;
+            };
             modeHost.Child = mode;
             go.Visibility = usage.Visible("go") ? Visibility.Visible : Visibility.Collapsed;
             ds.Visibility = usage.Visible("deepseek") ? Visibility.Visible : Visibility.Collapsed;
             qf.Visibility = usage.Visible("qianfan") ? Visibility.Visible : Visibility.Collapsed;
-            credentials.Visibility = options.Any(x => x.Id != "codex") ? Visibility.Visible : Visibility.Collapsed;
+            credentials.Visibility = go.Visibility == Visibility.Visible || ds.Visibility == Visibility.Visible || qf.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         }
         foreach (var (id, name) in UsageCfg.Sources)
         {
@@ -640,17 +658,58 @@ internal sealed class SettingsWindow : Window
                 UpdateSources();
             };
             var row = Widgets.Row(name, "", toggle, divider: false);
-            row.Margin = new Thickness(0, 0, 18, 0);
+            row.Margin = switches.Children.Count % 2 == 0
+                ? new Thickness(0, 0, 20, 0) : new Thickness(20, 0, 0, 0);
             switches.Children.Add(row);
+        }
+        void Edit(CustomSource source)
+        {
+            var editor = new SourceEditor(source) { Owner = this };
+            if (editor.ShowDialog() != true) return;
+            if (source == null)
+            {
+                usage.Custom.Add(editor.Result);
+                usage.Mode = editor.Result.Id;
+            }
+            else usage.Custom[usage.Custom.IndexOf(source)] = editor.Result;
+            ShowPage("usage", false);
+        }
+
+        var customRows = new StackPanel();
+        foreach (var source in usage.Custom)
+        {
+            var toggle = new Widgets.Switch(usage.Visible(source.Id));
+            toggle.Changed += on =>
+            {
+                if (on) usage.HiddenSources.Remove(source.Id);
+                else usage.HiddenSources.Add(source.Id);
+                UpdateSources();
+            };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
+            actions.Children.Add(Kit.Button("编辑", false, () => Edit(source)));
+            var delete = Kit.Button("删除", false, () =>
+            {
+                if (new ConfirmDialog("删除接口", source.Name, "删除") { Owner = this }.ShowDialog() != true) return;
+                usage.Custom.Remove(source);
+                usage.HiddenSources.Remove(source.Id);
+                ShowPage("usage", false);
+            });
+            delete.Margin = new Thickness(8, 0, 16, 0);
+            actions.Children.Add(delete);
+            toggle.VerticalAlignment = VerticalAlignment.Center;
+            actions.Children.Add(toggle);
+            customRows.Children.Add(Widgets.Row(source.Name, null, actions, false));
         }
         UpdateSources();
         return new StackPanel
         {
             Children =
             {
-                SectionTitle("额度", ""),
+                SectionTitle("额度"),
                 Widgets.Card(Widgets.Row("显示额度区", "", enabled), switches, modeRow),
-                credentials
+                credentials,
+                SectionTitle("自定义接口", Kit.Button("+ 新增", false, () => Edit(null))),
+                customRows
             }
         };
     }
@@ -668,19 +727,9 @@ internal sealed class SettingsWindow : Window
         {
             Children =
             {
-                SectionTitle("关于", "DeskPanel · Windows 桌面侧栏"),
+                SectionTitle("关于"),
                 Widgets.Card(
-                    Widgets.Row("版本", _main.UpdateStatusText, new TextBlock
-                    {
-                        Text = "v" + version,
-                        FontFamily = Theme.Num,
-                        FontSize = 12.5,
-                        Foreground = Theme.Text,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    }),
-                    Widgets.Row("自动检测更新", null, AutoUpdateSwitch()),
-                    Widgets.Row("检测间隔", "小时；默认 6", AutoUpdateHours()),
-                    Widgets.Row("检查更新", null, Kit.Ghost(_main.HasUpdate ? "去下载" : "检查", async () =>
+                    Widgets.Row($"DeskPanel v{version}", _main.UpdateStatusText, Kit.Ghost(_main.HasUpdate ? "下载更新" : "检查更新", async () =>
                     {
                         if (_main.HasUpdate)
                         {
@@ -690,15 +739,13 @@ internal sealed class SettingsWindow : Window
                         await _main.CheckUpdateNow();
                         ShowPage("about", animate: false);
                     })),
-                    Widgets.Row("开机自启", "写入 HKCU 的 Run 项", autostart),
-                    Widgets.Row("配置文件", "config.json（在 %LOCALAPPDATA%\\DeskPanel 下）", Link("打开", () => OpenPath(Config.FilePath))),
+                    Widgets.Row("自动检测更新", null, AutoUpdateSwitch()),
+                    Widgets.Row("检测间隔", null, AutoUpdateHours(), divider: false)),
+                Widgets.Card(
+                    Widgets.Row("开机自启", null, autostart),
+                    Widgets.Row("配置文件", null, Link("打开", () => OpenPath(Config.FilePath))),
                     Widgets.Row("配置目录", null, Link("浏览", () => OpenPath(Config.Dir))),
-                    Widgets.Row("日志", "排查问题时看这个", Link("打开", () => OpenPath(Path.Combine(Config.Dir, "app.log"))), divider: false)),
-
-                SectionTitle("快捷键与入口", null, 16),
-                Text("· 托盘图标：左键 / 右键都能打开菜单（设置、宽度、重新载入配置、退出）\n" +
-                     "· Win+D：回到桌面就能看到面板\n" +
-                     "· 面板「常用」区：把程序拖进去即可添加", Theme.Faint, 10.5),
+                    Widgets.Row("日志", null, Link("打开", () => OpenPath(Path.Combine(Config.Dir, "app.log"))), divider: false)),
             },
         };
     }
@@ -746,40 +793,27 @@ internal sealed class SettingsWindow : Window
 
     // ---------------------------------------------------------------- 小工具
 
-    private static FrameworkElement SectionTitle(string title, string desc, double topMargin = 0)
+    private static FrameworkElement SectionTitle(string title, FrameworkElement action = null)
     {
-        var panel = new StackPanel { Margin = new Thickness(0, topMargin, 0, 10) };
-        panel.Children.Add(new TextBlock
+        var header = new Grid { MinHeight = 34, Margin = new Thickness(0, 0, 0, 12) };
+        header.Children.Add(new TextBlock
         {
             Text = title,
             FontFamily = Theme.Display,
-            FontSize = 17,
+            FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.Text,
+            VerticalAlignment = VerticalAlignment.Center,
         });
-        if (!string.IsNullOrWhiteSpace(desc))
+        header.PaperLayout(_ => ((TextBlock)header.Children[0]).FontSize = Theme.IsClaude ? 21 : 18);
+        if (action != null)
         {
-            panel.Children.Add(new TextBlock
-            {
-                Text = desc,
-                FontFamily = Theme.Ui,
-                FontSize = 10.5,
-                Foreground = Theme.Faint,
-                Margin = new Thickness(0, 4, 0, 0),
-            });
+            action.HorizontalAlignment = HorizontalAlignment.Right;
+            action.VerticalAlignment = VerticalAlignment.Center;
+            header.Children.Add(action);
         }
-        return panel;
+        return header;
     }
-
-    private static TextBlock Text(string text, Brush brush, double size) => new()
-    {
-        Text = text,
-        FontFamily = Theme.Ui,
-        FontSize = size,
-        Foreground = brush,
-        TextWrapping = TextWrapping.Wrap,
-        LineHeight = size * 1.6,
-    };
 
     // ---------------------------------------------------------------- 保存
 
@@ -810,15 +844,5 @@ internal sealed class SettingsWindow : Window
                 _footerHint.ToolTip = ex.Message;
             }
         }
-    }
-}
-
-internal static class ElementExt
-{
-    /// <summary>链式设一下属性，省几行局部变量。</summary>
-    public static T Also<T>(this T element, Action<T> action)
-    {
-        action(element);
-        return element;
     }
 }

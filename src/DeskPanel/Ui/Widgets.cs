@@ -22,8 +22,8 @@ internal static class Widgets
             Background = Theme.CardBg,
             BorderBrush = Theme.Hair,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(16, 14, 16, 14),
-            Margin = new Thickness(0, 0, 0, 12),
+            Padding = new Thickness(18, 4, 18, 4),
+            Margin = new Thickness(0, 0, 0, 16),
             Child = panel,
         };
         card.WithRadius(CornerRole.Card);
@@ -33,17 +33,18 @@ internal static class Widgets
     /// <summary>一行设置项：左边标题 + 说明，右边控件。</summary>
     public static Grid Row(string title, string desc, UIElement control, bool divider = true)
     {
-        var grid = new Grid { Margin = new Thickness(0, 0, 0, 0), MinHeight = 44 };
+        var grid = new Grid { MinHeight = 48 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 12, 8) };
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 9, 16, 9) };
         texts.Children.Add(new TextBlock
         {
             Text = title,
             FontFamily = Theme.Ui,
             FontSize = 12.5,
             Foreground = Theme.Text,
+            TextTrimming = TextTrimming.CharacterEllipsis,
         });
         if (!string.IsNullOrWhiteSpace(desc))
         {
@@ -57,6 +58,12 @@ internal static class Widgets
                 TextWrapping = TextWrapping.Wrap,
             });
         }
+        texts.PaperLayout(_ =>
+        {
+            ((TextBlock)texts.Children[0]).FontSize = Theme.IsClaude ? 14 : 12.5;
+            if (texts.Children.Count > 1)
+                ((TextBlock)texts.Children[1]).FontSize = Theme.IsClaude ? 12 : 10.5;
+        });
         grid.Children.Add(texts);
 
         if (control is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
@@ -70,7 +77,7 @@ internal static class Widgets
         host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         host.Children.Add(grid);
 
-        var hair = new Border { Height = 1, Background = Theme.Hair, Margin = new Thickness(0, 2, 0, 2) };
+        var hair = new Border { Height = 1, Background = Theme.Hair };
         Grid.SetRow(hair, 1);
         host.Children.Add(hair);
         return host;
@@ -254,6 +261,31 @@ internal static class Widgets
             Children.Add(plus);
         }
 
+        public Stepper Draggable()
+        {
+            _value.Cursor = Cursors.SizeWE;
+            _value.Background = Brushes.Transparent;
+            double origin = 0;
+            int initial = 0;
+            _value.MouseLeftButtonDown += (_, e) =>
+            {
+                origin = e.GetPosition(null).X;
+                initial = Value;
+                _value.CaptureMouse();
+                e.Handled = true;
+            };
+            _value.MouseMove += (_, e) =>
+            {
+                if (!_value.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) return;
+                var next = Clamp(initial + (int)Math.Round(e.GetPosition(null).X - origin));
+                if (next == Value) return;
+                Value = next;
+                Changed?.Invoke(next);
+            };
+            _value.MouseLeftButtonUp += (_, e) => { _value.ReleaseMouseCapture(); e.Handled = true; };
+            return this;
+        }
+
         private readonly string _suffix;
 
         private int Clamp(int v) => Math.Max(_min, Math.Min(_max, v));
@@ -360,7 +392,7 @@ internal static class Widgets
 
     // ---------------------------------------------------------------- 皮肤选择
 
-    /// <summary>三张可点击的皮肤卡片：墨夜 / 纯黑 / Claude。点一下只预览，保存才落盘。</summary>
+    /// <summary>四张可点击的皮肤卡片：墨夜 / 亚克力 / Claude / 暮色。点一下只预览，保存才落盘。</summary>
     public sealed class SkinPicker : Grid
     {
         private sealed class Item
@@ -377,15 +409,16 @@ internal static class Widgets
         public SkinPicker(string value)
         {
             _value = Theme.Normalize(value);
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            AddCard(0, Theme.Ink, "墨夜", "深色半透明 · 薄荷点缀");
-            AddCard(1, Theme.Solid, "纯黑", "纯黑不透明 · 同一套冷色");
-            AddCard(2, Theme.Claude, "Claude", "暖纸衬线 · 陶土与慢动效");
+            AddCard(0, Theme.Ink, "墨夜");
+            AddCard(1, Theme.Glass, "亚克力");
+            AddCard(2, Theme.Claude, "Claude");
+            AddCard(3, Theme.Dusk, "暮色");
         }
 
-        private void AddCard(int column, string key, string title, string desc)
+        private void AddCard(int column, string key, string title)
         {
             var heading = new TextBlock
             {
@@ -416,27 +449,17 @@ internal static class Widgets
             var stack = new StackPanel();
             stack.Children.Add(Swatch(key));
             stack.Children.Add(titleRow);
-            stack.Children.Add(new TextBlock
-            {
-                Text = desc,
-                FontFamily = Theme.Ui,
-                FontSize = 10,
-                Foreground = Theme.Faint,
-                Margin = new Thickness(0, 3, 0, 0),
-                TextWrapping = TextWrapping.Wrap,
-            });
 
             var host = new Border
             {
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(9, 9, 9, 10),
-                Margin = new Thickness(0, 0, column == 2 ? 0 : 8, 0),
+                Padding = new Thickness(11),
+                Margin = new Thickness(0, 0, column == 3 ? 0 : 12, 0),
                 Cursor = Cursors.Hand,
                 Child = stack,
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = new ScaleTransform(1, 1),
-                ToolTip = "点击即时预览；取消会恢复原皮肤",
             };
             host.WithRadius(CornerRole.Card);
             Grid.SetColumn(host, column);
@@ -484,7 +507,7 @@ internal static class Widgets
             }
         }
 
-        /// <summary>缩略图故意写死三套配色，这样每张卡片永远展示自己的皮肤，而不是当前皮肤。</summary>
+        /// <summary>缩略图故意写死四套配色，这样每张卡片永远展示自己的皮肤，而不是当前皮肤。</summary>
         private static FrameworkElement Swatch(string key)
         {
             Color bg, border, fg, accent, track, dim;
@@ -492,20 +515,31 @@ internal static class Widgets
             double barWidth;
             bool gradient = false;
 
-            if (key == Theme.Claude)
+            if (key == Theme.Dusk)
             {
-                bg = Color.FromRgb(0xEF, 0xEA, 0xE0);
-                border = Color.FromRgb(0xCF, 0xC7, 0xB8);
-                fg = Color.FromRgb(0x1A, 0x1A, 0x1A);
-                accent = Color.FromRgb(0xCD, 0x6F, 0x47);
+                bg = Color.FromRgb(0xF3, 0xEF, 0xE6);
+                border = Color.FromRgb(0xDA, 0xD4, 0xC8);
+                fg = Color.FromRgb(0x26, 0x25, 0x1F);
+                accent = Color.FromRgb(0xC6, 0x5E, 0x37);
+                track = Color.FromRgb(0xDE, 0xD9, 0xCD);
+                dim = Color.FromRgb(0x72, 0x6E, 0x63);
+                family = Theme.DuskFont;
+                barWidth = 46;
+            }
+            else if (key == Theme.Claude)
+            {
+                bg = Color.FromRgb(0xFA, 0xF9, 0xF5);
+                border = Color.FromRgb(0xD3, 0xD1, 0xC7);
+                fg = Color.FromRgb(0x26, 0x26, 0x24);
+                accent = Color.FromRgb(0xD9, 0x77, 0x57);
                 track = Color.FromArgb(0x1F, 0x1A, 0x1A, 0x1A);
                 dim = Color.FromRgb(0x67, 0x5F, 0x52);
-                family = "Georgia, Noto Serif SC";
+                family = Theme.ClaudeFont;
                 barWidth = 54;
             }
-            else if (key == Theme.Solid)
+            else if (key == Theme.Glass)
             {
-                bg = Color.FromRgb(0x0B, 0x0B, 0x0D);
+                bg = Color.FromRgb(0x36, 0x49, 0x62);
                 border = Color.FromRgb(0x2A, 0x2A, 0x2E);
                 fg = Color.FromRgb(0xF5, 0xF5, 0xF7);
                 accent = Color.FromRgb(0x7A, 0xF0, 0xD8);
@@ -584,8 +618,8 @@ internal static class Widgets
 
             var caption = new TextBlock
             {
-                Text = key == Theme.Claude ? "The quiet type." : key == Theme.Solid ? "solid / ink" : "dark / mint",
-                FontFamily = new FontFamily(key == Theme.Claude ? "Georgia" : "Segoe UI"),
+                Text = key == Theme.Dusk ? "日落 18:26" : key == Theme.Claude ? "午后 14:30" : key == Theme.Glass ? "glass / blue" : "dark / mint",
+                FontFamily = new FontFamily(key == Theme.Dusk ? Theme.DuskFont : key == Theme.Claude ? Theme.ClaudeFont : "Segoe UI"),
                 FontSize = 8.5,
                 Foreground = new SolidColorBrush(dim),
                 Margin = new Thickness(0, 0, 0, 3),

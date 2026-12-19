@@ -78,11 +78,78 @@ internal sealed class UsageRing : FrameworkElement
         return Math.Clamp((_window.TotalSeconds - remaining) / _window.TotalSeconds, 0, 1);
     }
 
+    public bool HorizontalSummary { get; set; }
+
+    // Claude 单额度视图，重置时间与已用量分开排列，避免小字号堆在环下。
+    private void DrawClaudeUsage(DrawingContext dc, double w, double h)
+    {
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        FormattedText Make(string text, double size, Brush brush) =>
+            new(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface(Theme.Ui, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), size, brush, dpi);
+        var title = Make(_label == "周" ? "每周额度" : "5 小时额度", 13, Theme.Text);
+        var value = Make(_hasData ? $"已用 {_percent}%" : "--", 13, Theme.Text);
+        dc.DrawRoundedRectangle(Theme.CardBg, new Pen(Theme.Hair, 1), new Rect(1, 5, w - 2, h - 6), 12, 12);
+        dc.DrawText(title, new Point(15, 14));
+        dc.DrawText(value, new Point(w - 15 - value.Width, 14));
+        dc.DrawRoundedRectangle(Theme.Track, null, new Rect(15, 38, w - 30, 6), 3, 3);
+        if (_hasData && _percent > 0)
+            dc.DrawRoundedRectangle(_percent < 60 ? Theme.Accent : ColorFor(), null,
+                new Rect(15, 38, (w - 30) * _percent / 100, 6), 3, 3);
+        if (!_hasData || string.IsNullOrEmpty(_sub)) return;
+        // 下条与双环视图的外环一致，表示本周期已过时间。
+        dc.DrawRoundedRectangle(Theme.Track, null, new Rect(15, 50, w - 30, 4), 2, 2);
+        double elapsed = RefreshProgress();
+        if (elapsed > 0)
+            dc.DrawRoundedRectangle(Theme.Purple, null, new Rect(15, 50, (w - 30) * elapsed, 4), 2, 2);
+        var remaining = _sub.Replace("d", " 天 ").Replace("h", " 小时 ").Replace("m", " 分").Trim();
+        var reset = Make(_sub == "已重置" ? _sub : remaining + "后重置", 12, Theme.Faint);
+        dc.DrawText(reset, new Point(15, 57));
+    }
+
+    // 暮色单窗口：沿用原来的用量、阈值和重置时刻。
+    private void DrawSummary(DrawingContext dc, double w, double h)
+    {
+        var center = new Point(30, h / 2);
+        dc.DrawRoundedRectangle(Theme.CardBg, null, new Rect(0, 0, w, h), 14, 14);
+        dc.DrawEllipse(null, new Pen(Theme.Track, 4), center, 16, 16);
+        if (_hasData && _percent > 0)
+        {
+            var pen = new Pen(_percent < 60 ? Theme.Accent : ColorFor(), 4)
+                { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            dc.DrawGeometry(null, pen, Arc(center, 16, 359.999 * _percent / 100));
+        }
+
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        FormattedText Make(string s, double size, bool bold = false) =>
+            new(s, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface(Theme.Ui, FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Medium, FontStretches.Normal),
+                size, bold ? Theme.Text : Theme.Faint, dpi);
+        void Draw(FormattedText text, double x) => dc.DrawText(text, new Point(x, (h - text.Height) / 2));
+        var label = Make(_label, 11);
+        Draw(label, center.X - label.Width / 2);
+        var value = Make(_hasData ? $"{_percent}%" : "--", 21, true);
+        Draw(value, 60);
+        if (!_hasData) return;
+        var time = _sub.Replace("d", " 天 ").Replace("h", " 小时 ").Replace("m", " 分").Trim();
+        var reset = Make(_sub == "已重置" ? _sub : time + "后重置", 11.5);
+        double left = 60 + value.Width + 6;
+        if (w - reset.Width - 14 < left + 30) reset = Make(_sub, 11);
+        if (w - reset.Width - 14 >= left + 30) Draw(Make("已用", 12), left);
+        Draw(reset, w - reset.Width - 14);
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
         if (w <= 0 || h <= 0) return;
 
+        if (HorizontalSummary && w >= 190)
+        {
+            if (Theme.IsClaude && h >= 80) DrawClaudeUsage(dc, w, h);
+            else DrawSummary(dc, w, h);
+            return;
+        }
         double box = Math.Min(w, h - 22);
         if (box <= 12) return;
 

@@ -97,6 +97,12 @@ internal sealed class AppTile : Border
             TextAlignment = TextAlignment.Center,
             MaxWidth = 92,
         };
+        this.PaperLayout(on =>
+        {
+            _image.Width = _image.Height = iconHost.Width = iconHost.Height = on ? 28 : 26;
+            _label.FontSize = on ? 12 : 11;
+            _label.Foreground = string.IsNullOrWhiteSpace(item.Target) ? Theme.Faint : on ? Theme.Text : Theme.Dim;
+        });
         stack.Children.Add(_label);
 
         root.Children.Add(stack);
@@ -133,7 +139,7 @@ internal sealed class AppTile : Border
 
         Child = root;
 
-        MouseEnter += (_, _) => { if (!_editing) { Background = Theme.Hover; Scale(1.03); } };
+        MouseEnter += (_, _) => { if (!_editing) { Background = Theme.Hover; Scale(Theme.IsPaper ? 1.06 : 1.03); } };
         MouseLeave += (_, _) => { if (!_editing) { Background = Brushes.Transparent; Scale(1); } };
         PreviewMouseLeftButtonDown += (_, _) => Scale(0.96);
         PreviewMouseLeftButtonUp += (_, _) => Scale(1);

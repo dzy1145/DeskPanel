@@ -2,7 +2,10 @@
   "Width": 300,
   "RefreshMs": 1000,
   "Theme": "ink",
-  "Acrylic": false,
+  "Skins": {
+    "ink": { "Transparency": 9, "Blur": false },
+    "glass": { "Transparency": 34, "Blur": true, "Background": "#25334B", "Accent": "#95D9FF" }
+  },
   "ShowClock": true,
   "ClockSeconds": 0,
   "DesktopLayer": true,
@@ -30,7 +33,9 @@
   "Update": {
     "Enabled": true,
     "CheckHours": 6
-  },  "Usage": {
+  },
+  "Usage": {
+    "Custom": [],
     "Enabled": false,
     "Mode": "go",
     "OpenCodeKey": "",

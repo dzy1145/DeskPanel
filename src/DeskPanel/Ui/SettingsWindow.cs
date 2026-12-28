@@ -639,8 +639,7 @@ internal sealed partial class SettingsWindow : Window
                 if (snap.Ok)
                 {
                     AntigravityUsage.SaveCache(snap);
-                    agStatus.Text = string.Join(" · ", snap.Groups.Select(g =>
-                        $"{g.ShortName} 已用 {g.Short?.UsedPercent ?? g.Weekly?.UsedPercent}%"));
+                    agStatus.Text = "已用 " + string.Join("\n", snap.Groups.Select(g => g.Summary));
                 }
                 else
                 {
@@ -701,7 +700,8 @@ internal sealed partial class SettingsWindow : Window
             var toggle = new Widgets.Switch(usage.Visible(id));
             toggle.Changed += on =>
             {
-                if (on) usage.HiddenSources.Remove(id);
+                if (id == "antigravity") usage.AntigravityEnabled = on;
+                else if (on) usage.HiddenSources.Remove(id);
                 else usage.HiddenSources.Add(id);
                 UpdateSources();
             };

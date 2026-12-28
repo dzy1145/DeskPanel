@@ -24,6 +24,8 @@ public static class AntigravityUsage
         public DateTime ResetsAt { get; init; }
         public string Description { get; init; } = "";
         public bool Ok { get; init; }
+        public bool IsCurrent => Ok && (ResetsAt == default || ResetsAt.ToUniversalTime() > DateTime.UtcNow);
+        public string UsageText => IsCurrent ? $"{UsedPercent}%" : "--";
     }
 
     public sealed class Group
@@ -33,6 +35,7 @@ public static class AntigravityUsage
         public string Description { get; init; } = "";
         public Bucket Short { get; init; }
         public Bucket Weekly { get; init; }
+        public string Summary => $"{ShortName} 5h {Short?.UsageText ?? "--"} · 周 {Weekly?.UsageText ?? "--"}";
     }
 
     public sealed class Snapshot
@@ -40,7 +43,8 @@ public static class AntigravityUsage
         public List<Group> Groups { get; init; } = new();
         public string Error { get; init; }
         public DateTime FetchedAt { get; init; }
-        public bool Ok => string.IsNullOrEmpty(Error) && Groups.Count > 0;
+        public bool Ok => string.IsNullOrEmpty(Error) &&
+            Groups.Any(g => g.Short?.IsCurrent == true || g.Weekly?.IsCurrent == true);
     }
 
     public static string ResolveCliPath()
@@ -255,23 +259,25 @@ public static class AntigravityUsage
         bool hasFrac = false;
         if (b.TryGetProperty("remaining_fraction", out var fracEl) && fracEl.ValueKind == JsonValueKind.Number)
         {
-            frac = Math.Clamp(fracEl.GetDouble(), 0.0, 1.0);
-            hasFrac = true;
+            frac = fracEl.GetDouble();
+            hasFrac = frac is >= 0 and <= 1;
+            if (!hasFrac) frac = 0;
         }
 
         DateTime resetsAt = default;
         if (b.TryGetProperty("reset_time", out var resetEl) && resetEl.ValueKind == JsonValueKind.String)
         {
             string rawReset = resetEl.GetString();
-            if (!string.IsNullOrWhiteSpace(rawReset) &&
-                DateTimeOffset.TryParse(rawReset, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dto))
+            if (!string.IsNullOrWhiteSpace(rawReset))
             {
+                if (!DateTimeOffset.TryParse(rawReset, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dto)) return null;
                 resetsAt = dto.UtcDateTime;
             }
         }
 
         int pct = Math.Clamp((int)Math.Round(frac * 100.0, MidpointRounding.AwayFromZero), 0, 100);
+        if (!hasFrac || (resetsAt != default && resetsAt <= DateTime.UtcNow)) return null;
         return new Bucket
         {
             Id = id,
@@ -281,7 +287,7 @@ public static class AntigravityUsage
             RemainingFraction = frac,
             ResetsAt = resetsAt,
             Description = desc,
-            Ok = hasFrac,
+            Ok = true,
         };
     }
 
@@ -434,11 +440,12 @@ public static class AntigravityUsage
                 Weekly = FromDto(g.Weekly),
             }).ToList();
 
-            return new Snapshot
+            var cached = new Snapshot
             {
                 Groups = groups,
                 FetchedAt = ParseTime(dto.SavedAt),
             };
+            return cached.Ok ? cached : null;
         }
         catch
         {

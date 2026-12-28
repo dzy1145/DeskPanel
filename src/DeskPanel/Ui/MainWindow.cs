@@ -196,7 +196,8 @@ public sealed class MainWindow : Window
 
 	// Antigravity 模型额度（Gemini / Claude & GPT，通过 agy usage --json 读取）
 	private AntigravityUsageView _agView;
-	private bool _agBusy;
+	private bool _agStale;
+	private string _agError;
 	private AntigravityUsage.Snapshot _lastAntigravity;
 	private DateTime _lastAntigravityAttemptUtc;
 	private CancellationTokenSource _agCts;
@@ -675,6 +676,7 @@ public sealed class MainWindow : Window
 			RefreshCustom();
 			ApplyQianfanBar(_lastQianfan);   // 时间条每分钟自己走，不用等网络
 			_agView?.RedrawTimeBars();
+			UpdateAntigravityHint();
 		};
 		if (_cfg.Usage.HasSources)
 		{
@@ -971,11 +973,8 @@ public sealed class MainWindow : Window
 		};
 		if (_mode == "antigravity")
 		{
-			if (_lastAntigravity != null && _lastAntigravity.Ok)
-			{
-				_usageHint.Text = _lastAntigravity.FetchedAt.ToString("HH:mm");
-				_usageHint.ToolTip = "Antigravity 额度（基于 agy CLI），点卡片重新拉取";
-			}
+			_agView.RedrawTimeBars();
+			UpdateAntigravityHint();
 			RefreshAntigravity(force: false);
 		}
 		var names = _cfg.Usage.All.Where(x => _cfg.Usage.Visible(x.Id)).Select(x => x.Name).ToArray();
@@ -1134,88 +1133,76 @@ public sealed class MainWindow : Window
 
     private void StopAntigravity()
     {
-        try { _agCts?.Cancel(); } catch { }
+        _agCts?.Cancel();
         _agCts?.Dispose();
         _agCts = null;
-        _agBusy = false;
+        _lastAntigravityAttemptUtc = default;
     }
 
-    private void RefreshAntigravity(bool force)
+    private async void RefreshAntigravity(bool force)
     {
-        if (_mode != "antigravity" || !_cfg.Usage.Active("antigravity") || _agBusy) return;
-        if (!force && _lastAntigravityAttemptUtc != default &&
-            DateTime.UtcNow - _lastAntigravityAttemptUtc < TimeSpan.FromMinutes(2))
-            return;
+        if (_mode != "antigravity" || !_cfg.Usage.Active("antigravity") || _agCts != null) return;
+        if (!force && DateTime.UtcNow - _lastAntigravityAttemptUtc < TimeSpan.FromMinutes(2)) return;
 
-        _agBusy = true;
         _lastAntigravityAttemptUtc = DateTime.UtcNow;
-        if (_mode == "antigravity")
+        var cts = _agCts = new CancellationTokenSource();
+        var token = cts.Token;
+        UpdateAntigravityHint();
+        AntigravityUsage.Snapshot snap;
+        try
         {
-            _usageHint.Text = _lastAntigravity is { Ok: true }
-                ? _lastAntigravity.FetchedAt.ToString("HH:mm") + " · 刷新中"
-                : "刷新中";
+            snap = await Task.Run(() => AntigravityUsage.FetchAsync(token), token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        catch (Exception ex)
+        {
+            snap = new AntigravityUsage.Snapshot { Error = ex.Message };
         }
 
-        _agCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _agCts = cts;
-        Task.Run(() => AntigravityUsage.FetchAsync(cts.Token)).ContinueWith(delegate (Task<AntigravityUsage.Snapshot> t)
+        // 构造窗口时可能还没有同步上下文。遮挡只暂停新采集，保留已完成的结果。
+        if (token.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.InvokeAsync(() =>
         {
-            if (t.Status != TaskStatus.RanToCompletion) return;
-            AntigravityUsage.Snapshot snap = t.Result;
-            if (Dispatcher.HasShutdownStarted) return;
-            Dispatcher.BeginInvoke((Action)delegate
+            if (!ReferenceEquals(_agCts, cts)) return;
+            _agCts = null;
+            cts.Dispose();
+            if (!_cfg.Usage.Active("antigravity")) return;
+            if (snap.Ok)
             {
-                if (!ReferenceEquals(_agCts, cts)) return;
-                _agBusy = false;
-                if (_renderingPaused || cts.IsCancellationRequested) return;
-                if (snap.Ok)
-                {
-                    ApplyAntigravity(snap, stale: false);
-                    AntigravityUsage.SaveCache(snap);
-                    string summary = string.Join(", ", snap.Groups.Select(g =>
-                        $"{g.ShortName}(5h={g.Short?.UsedPercent}%,w={g.Weekly?.UsedPercent}%)"));
-                    Log.Write("antigravity: " + summary);
-                }
-                else
-                {
-                    AntigravityUsage.Snapshot cached = _lastAntigravity ?? AntigravityUsage.LoadCache();
-                    if (cached != null && cached.Ok)
-                    {
-                        ApplyAntigravity(cached, stale: true);
-                        if (_mode == "antigravity")
-                        {
-                            _usageHint.Text = cached.FetchedAt.ToString("HH:mm") + " · 缓存";
-                            _usageHint.ToolTip = "本次未取到（" + snap.Error + "），显示上次成功数据；点卡片重试";
-                        }
-                    }
-                    else
-                    {
-                        _agView?.Apply(snap);
-                        if (_mode == "antigravity")
-                        {
-                            _usageHint.Text = "读取失败";
-                            _usageHint.ToolTip = snap.Error;
-                        }
-                    }
-                    Log.Write("antigravity: " + snap.Error);
-                }
-            });
+                ApplyAntigravity(snap, stale: false);
+                AntigravityUsage.SaveCache(snap);
+            }
+            else
+            {
+                var cached = _lastAntigravity is { Ok: true } ? _lastAntigravity : AntigravityUsage.LoadCache();
+                var error = snap.Error ?? "额度已过期";
+                ApplyAntigravity(cached ?? snap, stale: cached != null, error: error);
+                Log.Write("antigravity: " + error);
+            }
         });
     }
 
-    private void ApplyAntigravity(AntigravityUsage.Snapshot snap, bool stale)
+    private void ApplyAntigravity(AntigravityUsage.Snapshot snap, bool stale, string error = null)
     {
-        if (snap == null) return;
         _lastAntigravity = snap;
-        _agView?.Apply(snap);
-        if (_mode == "antigravity")
-        {
-            _usageHint.Text = snap.FetchedAt.ToString("HH:mm") + (stale ? " · 缓存" : "");
-            _usageHint.ToolTip = stale
-                ? "缓存的 Antigravity 额度，点卡片重新拉取"
-                : "Antigravity 额度（基于 agy CLI），点卡片重新拉取";
-        }
+        _agStale = stale;
+        _agError = error;
+        _agView.Apply(snap);
+        UpdateAntigravityHint();
+    }
+
+    private void UpdateAntigravityHint()
+    {
+        if (_mode != "antigravity") return;
+        var snap = _lastAntigravity;
+        string time = snap is { Ok: true }
+            ? snap.FetchedAt.ToString(snap.FetchedAt.Date == DateTime.Today ? "HH:mm" : "MM-dd HH:mm")
+            : "";
+        if (time.Length > 0 && _agStale) time += " · 缓存";
+        if (_agCts != null) _usageHint.Text = time.Length > 0 ? time + " · 刷新中" : "刷新中";
+        else if (time.Length > 0) _usageHint.Text = time;
+        else _usageHint.Text = _agError != null ? "读取失败" : snap != null ? "已过期" : "";
+        _usageHint.ToolTip = _agError;
     }
 
     private async void RefreshCodex()
@@ -1791,6 +1778,7 @@ public sealed class MainWindow : Window
             RefreshCustom();
             ApplyQianfanBar(_lastQianfan);
             _agView?.RedrawTimeBars();
+            UpdateAntigravityHint();
 		}
 		if ((_cfg.Update == null || _cfg.Update.Enabled) && _updateTimer != null)
 		{
@@ -2478,6 +2466,7 @@ public sealed class MainWindow : Window
 		}
 
 		// 额度区：显隐 + 定时器 + 默认视图
+		if (!_cfg.Usage.Active("antigravity")) StopAntigravity();
 		_mode = _cfg.Usage.Resolve(_cfg.Usage.Mode);
 		if (_usageSection != null)
 			_usageSection.Visibility = (_cfg.Usage.HasSources ? Visibility.Visible : Visibility.Collapsed);
@@ -2493,7 +2482,6 @@ public sealed class MainWindow : Window
 		{
 			_usageTimer?.Stop();
             StopCustom();
-            StopAntigravity();
 		}
 
 		// 时钟

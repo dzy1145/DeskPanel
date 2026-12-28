@@ -55,7 +55,9 @@ public sealed class UsageCfg
     internal static readonly (string Id, string Name)[] Sources =
         { ("go", "OpenCode Go"), ("deepseek", "DeepSeek"), ("qianfan", "千帆"), ("codex", "Codex"), ("antigravity", "Antigravity") };
     public HashSet<string> HiddenSources { get; set; } = new();
-    internal bool Visible(string id) => HiddenSources?.Contains(id) != true;
+    // 旧版只记录隐藏项，不能把新加入的 CLI 当作用户已开启的来源。
+    public bool? AntigravityEnabled { get; set; }
+    internal bool Visible(string id) => id == "antigravity" ? AntigravityEnabled == true : HiddenSources?.Contains(id) != true;
     internal bool Active(string id) => Enabled && Visible(id);
     internal bool HasSources => Enabled && All.Any(x => Visible(x.Id));
 
@@ -296,6 +298,16 @@ public sealed class Config
         Services ??= new();
         Usage ??= new UsageCfg();
         Usage.HiddenSources ??= new();
+        if (Usage.HiddenSources.Remove("antigravity"))
+        {
+            Usage.AntigravityEnabled = false;
+            dirty = true;
+        }
+        else if (Usage.AntigravityEnabled == null)
+        {
+            Usage.AntigravityEnabled = string.Equals(Usage.Mode?.Trim(), "antigravity", StringComparison.OrdinalIgnoreCase);
+            dirty = true;
+        }
         Usage.Custom ??= new();
         var ids = new HashSet<string>();
         if (Usage.Custom.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name)

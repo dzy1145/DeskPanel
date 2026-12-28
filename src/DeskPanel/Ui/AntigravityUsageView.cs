@@ -79,8 +79,8 @@ internal sealed class AntigravityUsageView : Grid
 
     public void RedrawTimeBars()
     {
-        _left.InvalidateVisual();
-        _right.InvalidateVisual();
+        _left.RefreshTime();
+        _right.RefreshTime();
     }
 
     private void ShowTwoColumns(bool two)
@@ -133,9 +133,19 @@ internal sealed class AntigravityGroupCard : FrameworkElement
 
     public void SetGroup(AntigravityUsage.Group group)
     {
+        if (group == null)
+        {
+            SetPlaceholder(_isPrimaryGroup ? "Gemini" : "Claude / GPT");
+            return;
+        }
         _group = group;
-        _placeholderTitle = group?.ShortName ?? "";
-        ToolTip = BuildTooltip(group);
+        RefreshTime();
+    }
+
+    public void RefreshTime()
+    {
+        if (_group == null) return;
+        ToolTip = BuildTooltip(_group);
         InvalidateVisual();
     }
 
@@ -156,12 +166,12 @@ internal sealed class AntigravityGroupCard : FrameworkElement
 
     private static string FormatBucketTooltip(string name, AntigravityUsage.Bucket b)
     {
-        if (!b.Ok) return $"{name}：--";
+        if (!b.IsCurrent) return $"{name}：--";
         if (b.ResetsAt == default) return $"{name}：已用 {b.UsedPercent}%（剩余 {b.RemainingPercent}%）";
 
         var local = b.ResetsAt.ToLocalTime();
         var left = local - DateTime.Now;
-        if (left <= TimeSpan.Zero) return $"{name}：已用 {b.UsedPercent}% · 已重置";
+        if (left <= TimeSpan.Zero) return $"{name}：--";
 
         string remain = left.TotalDays >= 1
             ? $"{(int)left.TotalDays} 天 {left.Hours} 小时"
@@ -193,7 +203,7 @@ internal sealed class AntigravityGroupCard : FrameworkElement
 
     private static Brush BarBrushFor(AntigravityUsage.Bucket b)
     {
-        if (b == null || !b.Ok) return Theme.Faint;
+        if (b == null || !b.IsCurrent) return Theme.Faint;
         if (b.UsedPercent > 85) return Theme.Danger;
         if (b.UsedPercent >= 60) return Theme.Warn;
         return Theme.Accent;
@@ -201,7 +211,7 @@ internal sealed class AntigravityGroupCard : FrameworkElement
 
     private static Brush ValueBrushFor(AntigravityUsage.Bucket b)
     {
-        if (b == null || !b.Ok) return Theme.Faint;
+        if (b == null || !b.IsCurrent) return Theme.Faint;
         if (b.UsedPercent > 85) return Theme.Danger;
         if (b.UsedPercent >= 60) return Theme.Warn;
         return Theme.Text;
@@ -212,8 +222,8 @@ internal sealed class AntigravityGroupCard : FrameworkElement
         if (_group == null) return Theme.DotOff;
         int maxUsed = 0;
         bool hasAny = false;
-        if (_group.Short is { Ok: true } s) { maxUsed = Math.Max(maxUsed, s.UsedPercent); hasAny = true; }
-        if (_group.Weekly is { Ok: true } w) { maxUsed = Math.Max(maxUsed, w.UsedPercent); hasAny = true; }
+        if (_group.Short is { IsCurrent: true } s) { maxUsed = Math.Max(maxUsed, s.UsedPercent); hasAny = true; }
+        if (_group.Weekly is { IsCurrent: true } w) { maxUsed = Math.Max(maxUsed, w.UsedPercent); hasAny = true; }
         if (!hasAny) return Theme.DotOff;
         if (maxUsed > 85) return Theme.Danger;
         if (maxUsed >= 60) return Theme.Warn;
@@ -299,9 +309,9 @@ internal sealed class AntigravityGroupCard : FrameworkElement
         bool segmentedWeekly,
         Func<string, FontFamily, double, FontWeight, Brush, double, FormattedText> makeText)
     {
-        bool ok = bucket != null && bucket.Ok;
+        bool ok = bucket?.IsCurrent == true;
         string label = string.IsNullOrEmpty(bucket?.Label) ? fallbackLabel : bucket.Label;
-        string pctText = ok ? $"{bucket.UsedPercent}%" : "--";
+        string pctText = bucket?.UsageText ?? "--";
 
         var labelFt = makeText(
             label,

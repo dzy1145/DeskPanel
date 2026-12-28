@@ -641,6 +641,7 @@ internal static class Theme
                 if (dep is PaperTexture paper) paper.InvalidateVisual();
                 if (dep is Bar bar) bar.InvalidateVisual();
                 if (dep is UsageRing ring) ring.InvalidateVisual();
+                if (dep is AntigravityGroupCard agCard) agCard.InvalidateVisual();
 
                 if (dep is Visual || dep is System.Windows.Media.Media3D.Visual3D)
                 {

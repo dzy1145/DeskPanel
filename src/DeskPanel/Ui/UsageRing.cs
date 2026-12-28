@@ -98,8 +98,23 @@ internal sealed class UsageRing : FrameworkElement
                 new Rect(15, 38, (w - 30) * _percent / 100, 6), 3, 3);
         if (!_hasData || string.IsNullOrEmpty(_sub)) return;
         // 下条与双环视图的外环一致，表示本周期已过时间。
-        dc.DrawRoundedRectangle(Theme.Track, null, new Rect(15, 50, w - 30, 4), 2, 2);
         double elapsed = RefreshProgress();
+        if (_window == TimeSpan.FromDays(7))
+        {
+            // 从重置时刻倒推，每格固定 24 小时。首格只画当前时刻到下一分界的部分。
+            double day = (w - 30) / 7;
+            double nowX = 15 + (w - 30) * elapsed;
+            for (int i = 0; i < 7; i++)
+            {
+                double right = w - 15 - i * day;
+                if (right <= nowX) break;
+                double start = right - day;
+                double left = start > nowX ? start + 3 : nowX;
+                dc.DrawRoundedRectangle(Theme.Track, null, new Rect(left, 50, right - left, 4), 2, 2);
+            }
+        }
+        else
+            dc.DrawRoundedRectangle(Theme.Track, null, new Rect(15, 50, w - 30, 4), 2, 2);
         if (elapsed > 0)
             dc.DrawRoundedRectangle(Theme.Purple, null, new Rect(15, 50, (w - 30) * elapsed, 4), 2, 2);
         var remaining = _sub.Replace("d", " 天 ").Replace("h", " 小时 ").Replace("m", " 分").Trim();

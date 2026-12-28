@@ -618,6 +618,49 @@ internal sealed partial class SettingsWindow : Window
         qfHost.Children.Add(qfStatus);
         qfStatus.Margin = new Thickness(10, 0, 0, 0);
 
+        var agStatus = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(AntigravityUsage.ResolveCliPath()) ? "未检测到 agy" : "已就绪",
+            FontFamily = Theme.Ui,
+            FontSize = 10.5,
+            Foreground = Theme.Faint,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 260,
+        };
+        Border agTest = null;
+        agTest = Kit.Button("测试读取", false, async () =>
+        {
+            agTest.IsEnabled = false;
+            agStatus.Text = "正在查询…";
+            try
+            {
+                var snap = await Task.Run(() => AntigravityUsage.FetchAsync());
+                if (snap.Ok)
+                {
+                    AntigravityUsage.SaveCache(snap);
+                    agStatus.Text = string.Join(" · ", snap.Groups.Select(g =>
+                        $"{g.ShortName} 已用 {g.Short?.UsedPercent ?? g.Weekly?.UsedPercent}%"));
+                }
+                else
+                {
+                    agStatus.Text = snap.Error;
+                }
+            }
+            catch (Exception ex)
+            {
+                agStatus.Text = ex.Message;
+            }
+            finally
+            {
+                agTest.IsEnabled = true;
+            }
+        });
+        var agHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        agHost.Children.Add(agTest);
+        agHost.Children.Add(agStatus);
+        agStatus.Margin = new Thickness(10, 0, 0, 0);
+
         enabled.Changed += v => _draft.Usage.Enabled = v;
 
         openCodeKey.PasswordChanged += (_, _) => _draft.Usage.OpenCodeKey = openCodeKey.Password.Trim();
@@ -626,9 +669,11 @@ internal sealed partial class SettingsWindow : Window
         var go = Widgets.Row("OpenCode Go 密钥", null, openCodeHost, divider: false);
         var ds = Widgets.Row("DeepSeek 密钥", null, deepSeekHost, divider: false);
         var qf = Widgets.Row("千帆余量", "", qfHost, divider: false);
+        var ag = Widgets.Row("Antigravity CLI", null, agHost, divider: false);
         openCodeHost.ToolTip = "默认使用 OPENCODE_GO_API_KEY";
         deepSeekHost.ToolTip = "默认使用 DEEPSEEK_API_KEY";
-        var credentials = Widgets.Card(go, ds, qf);
+        agHost.ToolTip = "自动调用本机 agy usage --json，无需配置密钥";
+        var credentials = Widgets.Card(go, ds, qf, ag);
         var switches = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
         void UpdateSources()
         {
@@ -646,7 +691,10 @@ internal sealed partial class SettingsWindow : Window
             go.Visibility = usage.Visible("go") ? Visibility.Visible : Visibility.Collapsed;
             ds.Visibility = usage.Visible("deepseek") ? Visibility.Visible : Visibility.Collapsed;
             qf.Visibility = usage.Visible("qianfan") ? Visibility.Visible : Visibility.Collapsed;
-            credentials.Visibility = go.Visibility == Visibility.Visible || ds.Visibility == Visibility.Visible || qf.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+            ag.Visibility = usage.Visible("antigravity") ? Visibility.Visible : Visibility.Collapsed;
+            credentials.Visibility = go.Visibility == Visibility.Visible || ds.Visibility == Visibility.Visible
+                || qf.Visibility == Visibility.Visible || ag.Visibility == Visibility.Visible
+                ? Visibility.Visible : Visibility.Collapsed;
         }
         foreach (var (id, name) in UsageCfg.Sources)
         {

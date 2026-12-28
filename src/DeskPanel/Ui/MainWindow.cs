@@ -192,6 +192,14 @@ public sealed class MainWindow : Window
 	private DeepSeekBalance.Snapshot _lastBalance;
 
 	private OpenCodeUsage.Snapshot _lastUsage;
+	private FrameworkElement _currentUsageView;
+
+	// Antigravity 模型额度（Gemini / Claude & GPT，通过 agy usage --json 读取）
+	private AntigravityUsageView _agView;
+	private bool _agBusy;
+	private AntigravityUsage.Snapshot _lastAntigravity;
+	private DateTime _lastAntigravityAttemptUtc;
+	private CancellationTokenSource _agCts;
 
 	public MainWindow()
 	{
@@ -594,6 +602,7 @@ public sealed class MainWindow : Window
 			RefreshUsage();
 		};
 		_usageBody.Children.Add(_goView);
+        _codexShort.Visibility = Visibility.Collapsed;
         _codexView.Children.Add(_codexShort);
         _codexView.Children.Add(_codexWeek);
         _codexView.MouseLeftButtonUp += (_, _) => RefreshCodex();
@@ -602,6 +611,15 @@ public sealed class MainWindow : Window
 		_usageBody.Children.Add(_dsView);
 		_qfView = BuildQianfanView();
 		_usageBody.Children.Add(_qfView);
+		_agView = new AntigravityUsageView
+		{
+			Visibility = Visibility.Collapsed
+		};
+		_agView.RefreshRequested += delegate
+		{
+			RefreshAntigravity(force: true);
+		};
+		_usageBody.Children.Add(_agView);
 		_customValue.FontFamily = Theme.Num;
         _customView.Children.Add(new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = _customValue });
         _customTrack.Child = _customFill;
@@ -632,6 +650,11 @@ public sealed class MainWindow : Window
 		{
 			ApplyQianfan(snapshot3, stale: true);
 		}
+		AntigravityUsage.Snapshot snapshot4 = _cfg.Usage.Active("antigravity") ? AntigravityUsage.LoadCache() : null;
+		if (snapshot4 != null)
+		{
+			ApplyAntigravity(snapshot4, stale: true);
+		}
 		_mode = _cfg.Usage.Resolve(_cfg.Usage.Mode);
 		if (_cfg.Usage.HasSources) ShowUsageBody(animated: false);
 		RefreshUsage();
@@ -648,8 +671,10 @@ public sealed class MainWindow : Window
 			RefreshBalance();
 			RefreshQianfan();
 			RefreshCodex();
-            RefreshCustom();
-            ApplyQianfanBar(_lastQianfan);   // 时间条每分钟自己走，不用等网络
+			RefreshAntigravity(force: false);
+			RefreshCustom();
+			ApplyQianfanBar(_lastQianfan);   // 时间条每分钟自己走，不用等网络
+			_agView?.RedrawTimeBars();
 		};
 		if (_cfg.Usage.HasSources)
 		{
@@ -897,6 +922,7 @@ public sealed class MainWindow : Window
 		switch (_mode)
 		{
             case "codex": break;
+            case "antigravity": break;
             case string id when id.StartsWith("custom:"): break;
 			case "deepseek":
 				RefreshBalance();
@@ -932,6 +958,7 @@ public sealed class MainWindow : Window
 			"deepseek" => _dsView,
 			"qianfan" => _qfView,
             "codex" => _codexView,
+            "antigravity" => _agView,
 			_ => custom != null ? _customView : _goView,
 		};
 		var sourceName = _mode switch
@@ -939,28 +966,48 @@ public sealed class MainWindow : Window
 			"deepseek" => "DeepSeek",
 			"qianfan" => "千帆",
             "codex" => "Codex",
+            "antigravity" => "Antigravity",
 			_ => custom?.Name ?? "Go",
 		};
+		if (_mode == "antigravity")
+		{
+			if (_lastAntigravity != null && _lastAntigravity.Ok)
+			{
+				_usageHint.Text = _lastAntigravity.FetchedAt.ToString("HH:mm");
+				_usageHint.ToolTip = "Antigravity 额度（基于 agy CLI），点卡片重新拉取";
+			}
+			RefreshAntigravity(force: false);
+		}
 		var names = _cfg.Usage.All.Where(x => _cfg.Usage.Visible(x.Id)).Select(x => x.Name).ToArray();
         _usageTitle.IsHitTestVisible = names.Length > 1;
         _usageTitle.ToolTip = names.Length > 1 ? string.Join(" · ", names) : null;
         _usageTitleText.Text = names.Length > 1 ? $"额度 ⇄ {sourceName}" : $"额度 · {sourceName}";
-        foreach (FrameworkElement other in new FrameworkElement[] { _goView, _dsView, _qfView, _codexView, _customView })
+        FrameworkElement[] allViews = { _goView, _dsView, _qfView, _codexView, _agView, _customView };
+        FrameworkElement hide = _currentUsageView != null && _currentUsageView != frameworkElement && _currentUsageView.Visibility == Visibility.Visible
+            ? _currentUsageView
+            : null;
+        _currentUsageView = frameworkElement;
+        foreach (FrameworkElement other in allViews)
 		{
-			if (other != null && other != frameworkElement)
+			if (other != null && other != frameworkElement && (!animated || other != hide))
 			{
+				other.BeginAnimation(UIElement.OpacityProperty, null);
+				other.Opacity = 1.0;
 				other.Visibility = Visibility.Collapsed;
 				other.IsHitTestVisible = false;
 			}
 		}
-		FrameworkElement hide = new FrameworkElement[] { _goView, _dsView, _qfView, _codexView, _customView }
-			.FirstOrDefault(x => x != null && x != frameworkElement);
+		frameworkElement.BeginAnimation(UIElement.OpacityProperty, null);
 		frameworkElement.Visibility = Visibility.Visible;
 		frameworkElement.IsHitTestVisible = true;
-		if (!animated)
+		if (!animated || hide == null)
 		{
-			hide.Visibility = Visibility.Collapsed;
-			hide.Opacity = 1.0;
+			if (hide != null)
+			{
+				hide.BeginAnimation(UIElement.OpacityProperty, null);
+				hide.Visibility = Visibility.Collapsed;
+				hide.Opacity = 1.0;
+			}
 			frameworkElement.Opacity = 1.0;
 			frameworkElement.RenderTransform = Transform.Identity;
 			return;
@@ -991,9 +1038,12 @@ public sealed class MainWindow : Window
 		{
 			timer.Stop();
 			if (ReferenceEquals(_usageSwitchTimer, timer)) _usageSwitchTimer = null;
-			hide.Visibility = Visibility.Collapsed;
-			hide.BeginAnimation(UIElement.OpacityProperty, null);
-			hide.Opacity = 1.0;
+			if (!ReferenceEquals(_currentUsageView, hide))
+			{
+				hide.Visibility = Visibility.Collapsed;
+				hide.BeginAnimation(UIElement.OpacityProperty, null);
+				hide.Opacity = 1.0;
+			}
 		};
 		timer.Start();
 	}
@@ -1059,23 +1109,113 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private readonly UniformGrid _codexView = new() { Columns = 2, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+	private readonly UniformGrid _codexView = new() { Columns = 1, Background = Brushes.Transparent, Cursor = Cursors.Hand };
     private readonly UsageRing _codexShort = new() { Label = "5h", Window = TimeSpan.FromHours(5) };
     private readonly UsageRing _codexWeek = new() { Label = "周", Window = TimeSpan.FromDays(7) };
     private bool _readingCodex;
 
     private void UpdateUsageLayout()
     {
-        bool single = Theme.IsDusk && _mode == "codex" && _codexView.Columns == 1;
+        bool codexSingle = _codexView.Columns == 1;
+        bool duskSingle = Theme.IsDusk && codexSingle;
+        bool claudeSingle = Theme.IsClaude && codexSingle;
         // 多来源时固定外层高度，避免底部对齐使切换入口随卡片上下移动。
-        bool compact = single && !_cfg.Usage.All.Any(x => x.Id != "codex" && _cfg.Usage.Visible(x.Id));
-        _usageBody.Height = compact ? 58 : 88;
-        _usageBody.Margin = new Thickness(0, compact ? 8 : 2, 0, 0);
-        _codexView.Height = single ? 58 : double.NaN;
+        bool compact = duskSingle && _mode == "codex" && !_cfg.Usage.All.Any(x => x.Id != "codex" && _cfg.Usage.Visible(x.Id));
+        bool tall = _cfg.Usage.Active("antigravity") && !compact;
+        _usageBody.Height = compact ? 58 : tall ? AntigravityUsageView.PreferredHeight : 88;
+        _usageBody.Margin = new Thickness(0, compact ? 8 : tall ? 4 : 2, 0, 0);
+        _codexView.Height = duskSingle ? 58 : claudeSingle ? 88 : double.NaN;
+        _codexView.VerticalAlignment = (duskSingle || claudeSingle) ? VerticalAlignment.Center : VerticalAlignment.Stretch;
         _usageTitle.Padding = new Thickness(Theme.IsPaper ? 0 : 4, 2, 6, 2);
         _usageHint.FontSize = Theme.IsPaper ? 12 : 10;
-        _codexShort.HorizontalSummary = _codexWeek.HorizontalSummary =
-            single || (Theme.IsClaude && _mode == "codex" && _codexView.Columns == 1);
+        // 保持与当前 Codex 列数和皮肤绑定，避免切离 Codex 淡出期间回退成圆环闪现。
+        _codexShort.HorizontalSummary = _codexWeek.HorizontalSummary = duskSingle || claudeSingle;
+    }
+
+    private void StopAntigravity()
+    {
+        try { _agCts?.Cancel(); } catch { }
+        _agCts?.Dispose();
+        _agCts = null;
+        _agBusy = false;
+    }
+
+    private void RefreshAntigravity(bool force)
+    {
+        if (_mode != "antigravity" || !_cfg.Usage.Active("antigravity") || _agBusy) return;
+        if (!force && _lastAntigravityAttemptUtc != default &&
+            DateTime.UtcNow - _lastAntigravityAttemptUtc < TimeSpan.FromMinutes(2))
+            return;
+
+        _agBusy = true;
+        _lastAntigravityAttemptUtc = DateTime.UtcNow;
+        if (_mode == "antigravity")
+        {
+            _usageHint.Text = _lastAntigravity is { Ok: true }
+                ? _lastAntigravity.FetchedAt.ToString("HH:mm") + " · 刷新中"
+                : "刷新中";
+        }
+
+        _agCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _agCts = cts;
+        Task.Run(() => AntigravityUsage.FetchAsync(cts.Token)).ContinueWith(delegate (Task<AntigravityUsage.Snapshot> t)
+        {
+            if (t.Status != TaskStatus.RanToCompletion) return;
+            AntigravityUsage.Snapshot snap = t.Result;
+            if (Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke((Action)delegate
+            {
+                if (!ReferenceEquals(_agCts, cts)) return;
+                _agBusy = false;
+                if (_renderingPaused || cts.IsCancellationRequested) return;
+                if (snap.Ok)
+                {
+                    ApplyAntigravity(snap, stale: false);
+                    AntigravityUsage.SaveCache(snap);
+                    string summary = string.Join(", ", snap.Groups.Select(g =>
+                        $"{g.ShortName}(5h={g.Short?.UsedPercent}%,w={g.Weekly?.UsedPercent}%)"));
+                    Log.Write("antigravity: " + summary);
+                }
+                else
+                {
+                    AntigravityUsage.Snapshot cached = _lastAntigravity ?? AntigravityUsage.LoadCache();
+                    if (cached != null && cached.Ok)
+                    {
+                        ApplyAntigravity(cached, stale: true);
+                        if (_mode == "antigravity")
+                        {
+                            _usageHint.Text = cached.FetchedAt.ToString("HH:mm") + " · 缓存";
+                            _usageHint.ToolTip = "本次未取到（" + snap.Error + "），显示上次成功数据；点卡片重试";
+                        }
+                    }
+                    else
+                    {
+                        _agView?.Apply(snap);
+                        if (_mode == "antigravity")
+                        {
+                            _usageHint.Text = "读取失败";
+                            _usageHint.ToolTip = snap.Error;
+                        }
+                    }
+                    Log.Write("antigravity: " + snap.Error);
+                }
+            });
+        });
+    }
+
+    private void ApplyAntigravity(AntigravityUsage.Snapshot snap, bool stale)
+    {
+        if (snap == null) return;
+        _lastAntigravity = snap;
+        _agView?.Apply(snap);
+        if (_mode == "antigravity")
+        {
+            _usageHint.Text = snap.FetchedAt.ToString("HH:mm") + (stale ? " · 缓存" : "");
+            _usageHint.ToolTip = stale
+                ? "缓存的 Antigravity 额度，点卡片重新拉取"
+                : "Antigravity 额度（基于 agy CLI），点卡片重新拉取";
+        }
     }
 
     private async void RefreshCodex()
@@ -1609,7 +1749,8 @@ public sealed class MainWindow : Window
 		_botTimer?.Stop();
 		_startupTimer?.Stop();
 		_usageTimer?.Stop();
-            StopCustom();
+		StopCustom();
+		StopAntigravity();
 		StopUpdateTimers();
 		_metrics?.Dispose();
 		_layer?.Dispose();
@@ -1646,8 +1787,10 @@ public sealed class MainWindow : Window
 			RefreshBalance();
 			RefreshQianfan();
 			RefreshCodex();
+			RefreshAntigravity(force: false);
             RefreshCustom();
             ApplyQianfanBar(_lastQianfan);
+            _agView?.RedrawTimeBars();
 		}
 		if ((_cfg.Update == null || _cfg.Update.Enabled) && _updateTimer != null)
 		{
@@ -2350,6 +2493,7 @@ public sealed class MainWindow : Window
 		{
 			_usageTimer?.Stop();
             StopCustom();
+            StopAntigravity();
 		}
 
 		// 时钟

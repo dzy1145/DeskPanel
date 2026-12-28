@@ -53,7 +53,7 @@ public sealed class UsageCfg
     public List<CustomSource> Custom { get; set; } = new();
     internal IEnumerable<(string Id, string Name)> All => Sources.Concat(Custom.Select(x => (x.Id, x.Name)));
     internal static readonly (string Id, string Name)[] Sources =
-        { ("go", "OpenCode Go"), ("deepseek", "DeepSeek"), ("qianfan", "千帆"), ("codex", "Codex") };
+        { ("go", "OpenCode Go"), ("deepseek", "DeepSeek"), ("qianfan", "千帆"), ("codex", "Codex"), ("antigravity", "Antigravity") };
     public HashSet<string> HiddenSources { get; set; } = new();
     internal bool Visible(string id) => HiddenSources?.Contains(id) != true;
     internal bool Active(string id) => Enabled && Visible(id);

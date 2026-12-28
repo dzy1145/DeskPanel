@@ -21,7 +21,8 @@ Windows 10/11 x64 · WPF / .NET 8 · MIT · [变更记录](CHANGELOG.md)
 | **服务启动器** | 自定义服务由 config 的 `Services` 数组驱动（名字 + 启动命令 + 进程名 + 可选 `StopMatch`）；另有第一条内置「屏蔽网线」，不走 config。点标题右侧 `+ 新增` 直接在界面里添加（命令 / 参数 / 工作目录 / 进程名都有表单），右键自定义条目可编辑 / 删除。每行显示运行中指示灯，点 `▶` 启动、点 `■` 停止。 |
 | **屏蔽网线（内置）** | 服务区第一条固定显示「屏蔽网线」，不需要在 config 里配置。点 `▶` 只禁用真实的物理有线网卡（802.3），Windows 改用已连接的 WiFi；**点一次 `■` 立即恢复**本功能禁用的网卡（UAC 本身是确认，不再需要二次点击）。首次操作会弹系统 UAC 管理员授权，拒绝就不改动；不碰 Wi-Fi / VPN / WAN Miniport，恢复按状态文件里记录的 InterfaceGuid 精确启用。状态文件 `%LOCALAPPDATA%\DeskPanel\wired-guard.json`，日志 `wired-guard.log`，脚本是随应用发布的 `Scripts/WiredGuard.ps1`（纯 ASCII，兼容 PowerShell 5.1）。 |
 | **开机启动项** | 鼠标悬停名称可查看中文用途备注。三类来源一起读：HKCU / HKLM 的 Run、用户启动文件夹、**打包应用（Microsoft Store / MSIX）的启动任务**（Codex、AMD Radeon、ControlCenter 这类在任务管理器里标「应用」的项）。按名字混排，开关直接改系统真实状态（`StartupApproved` / 任务 `State`），不删除任何东西；支持「+ 新增」、右键禁用 / 启用 / 移除 / 打开位置；列表内部滚动，不显示滚动条。 |
-| **额度区**（可选，默认关闭） | 在设置中单独开关内置来源和自定义接口，点「额度 ⇄」只切换已开启的来源，箭头位置固定。全部关闭时隐藏额度区，带淡出 / 上浮动画：<br>Codex：按本地记录显示额度窗口，单窗口时 Claude 用进度卡，暮色用横排摘要，深色皮肤用单环，同时有 5 小时额度时显示双环，选为默认视图时启动即读取本地会话，之后每分钟刷新，时间为记录时间；<br>a) OpenCode Go 订阅额度：5 小时 / 本周 / 本月三环，显示已用百分比与重置倒计时；<br>b) DeepSeek 官方余额：`GET https://api.deepseek.com/user/balance`，显示总余额 + 赠金 / 充值明细，≤5 元转琥珀色；<br>c) 百度千帆 Token Plan 积分：套餐余量、重置时间与剩余时间条。<br>需要配 key 或登录抓取才能取数；`Enabled=false` 时整块隐藏，也不发网络请求。 |
+| **额度区**（可选，默认关闭） | 在设置中单独开关内置来源和自定义接口，点「额度 ⇄」只切换已开启的来源，箭头位置固定。全部关闭时隐藏额度区，带淡出 / 上浮动画：<br>Codex：按本地记录显示额度窗口，单窗口时 Claude 用进度卡，暮色用横排摘要，深色皮肤用单环，同时有 5 小时额度时显示双环，选为默认视图时启动即读取本地会话，之后每分钟刷新，时间为记录时间；<br>a) OpenCode Go 订阅额度：5 小时 / 本周 / 本月三环，显示已用百分比与重置倒计时；<br>b) DeepSeek 官方余额：`GET https://api.deepseek.com/user/balance`，显示总余额 + 赠金 / 充值明细，≤5 元转琥珀色；<br>c) 百度千帆 Token Plan 积分：套餐余量、重置时间与剩余时间条；<br>
+d) Antigravity 模型额度：调用本机 `agy usage --json`，双卡片显示 Gemini 与 Claude / GPT 的 5h 与周已用比例及周期已过时间条。<br>需要配 key 或登录抓取才能取数；`Enabled=false` 时整块隐藏，也不发网络请求。 |
 | **自适应布局** | 宽度按设置值贴右，最大不超过工作区；按工作区高度决定密度；装不下先减行、再整体等比缩小（最低 0.75），保证底部额度不被裁。插拔显示器 / 改缩放 / 虚拟显示器（远程桌面等）切换时自动重新贴边——用物理像素 +「鼠标所在屏」选屏，不依赖 WPF 的 DIP 工作区。 |
 | **额度** | 关闭单个来源后停止刷新并隐藏对应配置，保留已有凭据。可选来源：Codex（本地会话返回的各窗口已用比例，过期显示 --）、OpenCode Go 三环、DeepSeek 官方余额、**百度千帆 Token Plan 积分**（套餐余量进度条 + 百分比 + 剩余/总量积分）。千帆余量走控制台接口：设置里点「登录并抓取」会弹出浏览器，登录一次即可自动捕获，登录状态会记住。 |
 | **自动检测更新** | 启动后与每隔几小时（默认 6）查 GitHub Release；有新版时齿轮上出现小圆点、托盘显示「有新版 · 去下载」。设置 → 关于里可开关与手动检查。只做检测和跳转，不自动替换程序。 |
@@ -39,7 +40,7 @@ Windows 10/11 x64 · WPF / .NET 8 · MIT · [变更记录](CHANGELOG.md)
 |---|---|---|
 | `ink`（默认） | 墨夜 | 深色半透明、薄荷 / 淡紫点缀；按钮 9px 圆角，干脆的 100–260ms 短动效与偏硬的弹簧。 |
 | `glass` | 亚克力 | 默认 34% 透明，开启系统模糊。系统不支持时保留半透明底色。原 `solid` 自动迁移到透明度 0% 的墨夜。 |
-| `claude` | Claude | 暖白底、浅灰米色侧栏、细描边卡片与陶土橙进度条。标题、标签、路径、中英文和数字统一用衬线字，优先使用本机已有的 Anthropic Serif 或 Tiempos Text，缺少时用 Georgia 和 Noto Serif SC 等替代。单窗口 Codex 额度卡上条为已用额度，下条为周期已过时间，底部为重置倒计时。 |
+| `claude` | Claude | 暖白底、浅灰米色侧栏、细描边卡片与陶土橙进度条。标题、标签、路径、中英文和数字统一用衬线字，优先使用本机已有的 Anthropic Serif 或 Tiempos Text，缺少时用 Georgia 和 Noto Serif SC 等替代。单窗口 Codex 额度卡上条为已用额度，下条已过时间连续显示，周额度剩余时间从重置时刻往前每 24 小时分一格，底部为重置倒计时。 |
 | `dusk` | 暮色 | 浅象牙底、陶土橙开关，中英文和数字优先使用 Noto Serif SC。时钟旁显示日落图标，监控区对齐容量和百分比，Codex 只有一个额度窗口时横排显示。 |
 
 字体都用系统已安装的字体（Georgia、Noto Serif SC、Segoe UI Variable、Microsoft YaHei UI，SimSun 兜底），不打包商业字体；系统没有 Noto Serif SC 时会自动回退到宋体。切换皮肤会同步刷新已打开窗口里的颜色、字体（含衬线 / 无衬线角色）、字重、圆角与自绘控件。应用图标优先取 .url 里 IconFile 指定的最大尺寸 ICO；不透明的「深色方底 + 圆形徽记」图标会自动裁成抗锯齿圆形徽记，避免在暖纸背景上露出黑方框。
@@ -143,7 +144,7 @@ dotnet publish src/DeskPanel/DeskPanel.csproj -c Release -r win-x64 `
 | `Services[].StopMatch` | 可选，停止时按命令行关键字匹配，用于区分同名进程。 |
 | `Usage` | 内置和自定义额度来源、视图及凭据。 |
 | `Usage.Enabled` | 是否开启额度区，默认 `false`；关闭时整块隐藏且不联网。 |
-| `Usage.Mode` | 额度视图，默认 `go`（OpenCode Go 三环）；可选 `deepseek`（DeepSeek 余额）、`qianfan`（千帆积分）、`codex` 和自定义来源 id。 |
+| `Usage.Mode` | 额度视图，默认 `go`（OpenCode Go 三环）；可选 `deepseek`（DeepSeek 余额）、`qianfan`（千帆积分）、`codex`、`antigravity` 和自定义来源 id。 |
 | `Usage.OpenCodeKey` | OpenCode Go 的 key；留空则读环境变量 `OPENCODE_GO_API_KEY`。 |
 | `Usage.DeepSeekKey` | DeepSeek 的 key；留空则读环境变量 `DEEPSEEK_API_KEY`。 |
 | `Usage.QianfanCurl` | 设置 → 额度里「登录并抓取」得到的千帆余量请求（含 Cookie，只存本机）。 |
